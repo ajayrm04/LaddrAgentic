@@ -1,0 +1,32 @@
+# Caddy reverse proxy for Laddr.
+#
+# Caddy terminates TLS (automatic Let's Encrypt for a public domain, or its
+# internal CA for localhost) and forwards everything to the dashboard nginx,
+# which owns all routing (/api, /ws, static assets) and enforces the session.
+#
+# Only this container publishes ports 80/443.
+
+{$LADDR_DOMAIN} {
+	encode zstd gzip
+
+	# Long-lived WebSocket connections (live traces, container logs) and
+	# long-running agent requests must not be cut off by the proxy.
+	reverse_proxy dashboard:5173 {
+		flush_interval -1
+		transport http {
+			read_timeout 3600s
+			write_timeout 3600s
+			dial_timeout 10s
+		}
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

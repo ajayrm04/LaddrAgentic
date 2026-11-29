@@ -1,16 +1,24 @@
 #!/bin/sh
-# Entrypoint script for nginx that processes templates with environment variables
+# Entrypoint for the dashboard nginx container.
+#
+# Renders the nginx template with the server-side LADDR_API_KEY. The template
+# lives outside /etc/nginx/templates so the stock nginx envsubst hook cannot
+# overwrite the nginx runtime variables ($host, $remote_addr, ...).
 
 set -e
 
-# Process nginx template if it exists
-# Note: API_PORT is no longer needed in template since API always listens on 8000
-# But we keep the template processing for potential future use
-if [ -f /etc/nginx/templates/default.conf.template ]; then
-    # No env vars to substitute currently, but keep template processing for future
-    cp /etc/nginx/templates/default.conf.template /etc/nginx/conf.d/default.conf
+TEMPLATE=/etc/nginx/laddr/default.conf.template
+TARGET=/etc/nginx/conf.d/default.conf
+
+if [ -f "$TEMPLATE" ]; then
+    : "${LADDR_API_KEY:=}"
+    export LADDR_API_KEY
+    # Only substitute our variable; leave nginx's $variables intact.
+    envsubst '${LADDR_API_KEY}' < "$TEMPLATE" > "$TARGET"
+
+    if [ -z "$LADDR_API_KEY" ]; then
+        echo "[entrypoint] WARNING: LADDR_API_KEY is empty; API calls will be rejected if the API requires a key." >&2
+    fi
 fi
 
-# Execute the original nginx entrypoint
 exec /docker-entrypoint.sh "$@"
-

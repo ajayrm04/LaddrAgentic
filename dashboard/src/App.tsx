@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
-import { isAuthenticated } from './lib/auth';
+import { getSession } from './lib/auth';
 import Layout from './components/Layout';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
@@ -20,7 +21,31 @@ import Graphs from './pages/Graphs';
 import GraphEditor from './pages/GraphEditor';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  return isAuthenticated() ? <>{children}</> : <Navigate to="/login" replace />;
+  const [status, setStatus] = useState<'checking' | 'allowed' | 'denied'>('checking');
+
+  useEffect(() => {
+    let active = true;
+    getSession()
+      .then((session) => {
+        if (active) setStatus(session ? 'allowed' : 'denied');
+      })
+      .catch(() => {
+        if (active) setStatus('denied');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (status === 'checking') {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-canvas">
+        <span className="h-6 w-6 animate-spin rounded-full border-2 border-primary-400/30 border-t-primary-400" />
+      </div>
+    );
+  }
+
+  return status === 'allowed' ? <>{children}</> : <Navigate to="/login" replace />;
 }
 
 function App() {

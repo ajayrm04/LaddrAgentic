@@ -6,6 +6,8 @@ Provides pluggable LLM backends: NoOp (echo), OpenAI, Anthropic, Gemini.
 
 from __future__ import annotations
 
+from .llm_errors import call_with_retry
+
 
 class LLMBase:
     """Common interface providing a default (non-streaming) generate_stream."""
@@ -98,7 +100,10 @@ class OpenAILLM(LLMBase):
         else:
             create_kwargs["max_tokens"] = max_tokens_value
 
-        response = await self._client.chat.completions.create(**create_kwargs)
+        response = await call_with_retry(
+            lambda: self._client.chat.completions.create(**create_kwargs),
+            provider="OpenAI",
+        )
 
         return response.choices[0].message.content
 
@@ -171,7 +176,10 @@ class OpenAILLM(LLMBase):
         else:
             create_kwargs["max_tokens"] = max_tokens_value
         
-        resp = await self._client.chat.completions.create(**create_kwargs)
+        resp = await call_with_retry(
+            lambda: self._client.chat.completions.create(**create_kwargs),
+            provider="OpenAI",
+        )
         text = resp.choices[0].message.content
         usage = {}
         try:
@@ -217,11 +225,14 @@ class AnthropicLLM(LLMBase):
             except ImportError:
                 raise RuntimeError("anthropic package not installed. Install with: pip install anthropic")
 
-        response = await self._client.messages.create(
-            model=kwargs.get("model", self.default_model),
-            max_tokens=kwargs.get("max_tokens", 4096),
-            system=system or "",
-            messages=[{"role": "user", "content": prompt}]
+        response = await call_with_retry(
+            lambda: self._client.messages.create(
+                model=kwargs.get("model", self.default_model),
+                max_tokens=kwargs.get("max_tokens", 4096),
+                system=system or "",
+                messages=[{"role": "user", "content": prompt}],
+            ),
+            provider="Anthropic",
         )
 
         return response.content[0].text
@@ -255,11 +266,14 @@ class AnthropicLLM(LLMBase):
                 self._client = anthropic.AsyncAnthropic(api_key=self.api_key)
             except ImportError:
                 raise RuntimeError("anthropic package not installed. Install with: pip install anthropic")
-        resp = await self._client.messages.create(
-            model=kwargs.get("model", self.default_model),
-            max_tokens=kwargs.get("max_tokens", 4096),
-            system=system or "",
-            messages=[{"role": "user", "content": prompt}]
+        resp = await call_with_retry(
+            lambda: self._client.messages.create(
+                model=kwargs.get("model", self.default_model),
+                max_tokens=kwargs.get("max_tokens", 4096),
+                system=system or "",
+                messages=[{"role": "user", "content": prompt}],
+            ),
+            provider="Anthropic",
         )
         text = resp.content[0].text
         usage = {}
@@ -304,7 +318,10 @@ class GeminiLLM(LLMBase):
         if system:
             full_prompt = f"{system}\n\n{prompt}"
 
-        response = await self._model.generate_content_async(full_prompt)
+        response = await call_with_retry(
+            lambda: self._model.generate_content_async(full_prompt),
+            provider="Gemini",
+        )
         return response.text
 
     async def generate_stream(self, prompt: str, system: str | None = None, **kwargs):
@@ -340,7 +357,10 @@ class GeminiLLM(LLMBase):
         full_prompt = prompt
         if system:
             full_prompt = f"{system}\n\n{prompt}"
-        resp = await self._model.generate_content_async(full_prompt)
+        resp = await call_with_retry(
+            lambda: self._model.generate_content_async(full_prompt),
+            provider="Gemini",
+        )
         text = getattr(resp, "text", "")
         usage = {}
         try:

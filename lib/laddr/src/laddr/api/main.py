@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta
+import hmac
 import importlib
 import json
 import logging
@@ -45,9 +46,20 @@ from laddr.core.reports import (
     extract_question,
 )
 from laddr.core.graphs import GraphExecutor, GraphValidationError, validate_graph
+from laddr.core.auth import (
+    SESSION_COOKIE,
+    cookie_secure,
+    create_session_token,
+    resolve_session_secret,
+    session_ttl_seconds,
+    verify_dashboard_credentials,
+    verify_session_token,
+    warn_if_ephemeral,
+)
+from laddr.core.ratelimit import client_ip, configure_rate_limiter, get_rate_limiter
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Depends, Request, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 
@@ -97,6 +109,12 @@ class AddTasksToBatchRequest(BaseModel):
     agent_name: str  # Agent to run (e.g., "aggregator")
     tasks: list[dict[str, Any]]  # Tasks to add (usually 1 task for aggregator)
     wait: bool = False
+
+
+class LoginRequest(BaseModel):
+    """Dashboard login credentials (validated server-side)."""
+    username: str
+    password: str
 
 
 class ShareReportRequest(BaseModel):
@@ -179,6 +197,32 @@ async def lifespan(app: FastAPI):
     # Load configuration
     config = LaddrConfig()
     factory = BackendFactory(config)
+
+    # Dashboard session secret (cached so every request agrees on the value)
+    _secret, _secret_source = resolve_session_secret(
+        config.laddr_session_secret,
+        config.laddr_api_key,
+        config.laddr_dash_users,
+    )
+    app.state.session_secret = _secret
+    warn_if_ephemeral(_secret_source)
+    logger.info("Session secret source: %s", _secret_source)
+
+    if not config.laddr_api_key:
+        logger.warning(
+            "LADDR_API_KEY is not set: API key authentication is disabled. "
+            "Set it for any deployment reachable from a network you do not control."
+        )
+    if not config.laddr_dash_users:
+        logger.warning("LADDR_DASH_USERS is not set: dashboard login is unavailable.")
+
+    # Per-client rate limiting for cost-bearing submission endpoints.
+    await configure_rate_limiter(
+        enabled=config.rate_limit_enabled,
+        limit=config.rate_limit_requests,
+        window_seconds=config.rate_limit_window_seconds,
+        redis_url=config.redis_url if config.queue_backend == "redis" else None,
+    )
 
     # Initialize services
     database = factory.create_database_backend()
@@ -381,17 +425,28 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Add CORS middleware
+# Add CORS middleware.
+#
+# Origins come from API_CORS_ORIGINS (comma separated or JSON array). The
+# wildcard is never used together with credentials because browsers reject
+# that combination and it would defeat the session cookie.
+try:
+    _bootstrap_config = LaddrConfig()
+    _cors_origins = [o for o in (_bootstrap_config.api_cors_origins or []) if o and o.strip() != "*"]
+except Exception:  # pragma: no cover - defensive: never block startup on config parsing
+    logger.warning("Could not load configuration at import time", exc_info=True)
+    _bootstrap_config = None
+    _cors_origins = []
+
+if not _cors_origins:
+    _cors_origins = ["http://localhost:5173"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://dashboard:5173",
-        "*",  # Configure appropriately for production
-    ],
+    allow_origins=_cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Requested-With"],
 )
 
 
@@ -416,7 +471,7 @@ def verify_api_key(request: Request) -> None:
             api_key = auth_header[7:].strip()
     
     # Validate API key
-    if not api_key or api_key != config.laddr_api_key:
+    if not api_key or not hmac.compare_digest(api_key, config.laddr_api_key):
         raise HTTPException(
             status_code=401,
             detail="Invalid or missing API key"
@@ -425,6 +480,123 @@ def verify_api_key(request: Request) -> None:
 
 # Alias for cleaner usage in route decorators
 require_api_key = Depends(verify_api_key)
+
+
+# --------------------------------------------------------------------------- #
+# Dashboard session authentication (server-side)
+#
+# The browser only ever holds an HttpOnly session cookie. The dashboard nginx
+# validates that cookie via the internal /api/auth/verify subrequest and then
+# injects X-API-Key when talking to this API. The API key is never sent to the
+# browser, embedded in the bundle, or placed in a query string.
+# --------------------------------------------------------------------------- #
+def _session_secret() -> str:
+    """Return the cached signing secret for session cookies."""
+    secret = getattr(app.state, "session_secret", None)
+    if not secret:
+        secret = resolve_session_secret(
+            getattr(config, "laddr_session_secret", None),
+            getattr(config, "laddr_api_key", None),
+            getattr(config, "laddr_dash_users", None),
+        )[0]
+        app.state.session_secret = secret
+    return secret
+
+
+def _session_ttl() -> int:
+    return session_ttl_seconds(getattr(config, "laddr_session_ttl_hours", 168))
+
+
+def _set_session_cookie(response: Response, request: Request, token: str, ttl: int) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE,
+        value=token,
+        max_age=ttl,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=cookie_secure(request.headers, getattr(config, "laddr_cookie_secure", "auto")),
+    )
+
+
+def _current_session(request: Request) -> dict | None:
+    token = request.cookies.get(SESSION_COOKIE)
+    return verify_session_token(token, _session_secret())
+
+
+def rate_limit(scope: str):
+    """FastAPI dependency factory for per-client submission limits."""
+
+    async def _dependency(request: Request) -> None:
+        limiter = get_rate_limiter()
+        if limiter is None:
+            return
+        ip = client_ip(request, trust_proxy_headers=getattr(config, "trust_proxy_headers", True))
+        result = await limiter.hit(f"{scope}:{ip}")
+        if not result.allowed:
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    "Too many requests. Please wait "
+                    f"{max(1, result.retry_after)}s before retrying."
+                ),
+                headers={
+                    "Retry-After": str(max(1, result.retry_after)),
+                    "X-RateLimit-Limit": str(result.limit),
+                    "X-RateLimit-Remaining": "0",
+                },
+            )
+
+    return _dependency
+
+
+@app.post("/api/auth/login")
+async def auth_login(payload: LoginRequest, request: Request, response: Response,
+                     _: None = Depends(rate_limit("login"))):
+    """Validate dashboard credentials and issue a signed HttpOnly session cookie."""
+    if not getattr(config, "laddr_dash_users", None):
+        raise HTTPException(
+            status_code=503,
+            detail="Dashboard authentication is not configured (set LADDR_DASH_USERS).",
+        )
+
+    if not verify_dashboard_credentials(payload.username, payload.password, config.laddr_dash_users):
+        # Deliberately identical response for unknown user / wrong password.
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+
+    ttl = _session_ttl()
+    token = create_session_token(payload.username.strip(), _session_secret(), ttl)
+    _set_session_cookie(response, request, token, ttl)
+    return {"authenticated": True, "username": payload.username.strip()}
+
+
+@app.post("/api/auth/logout")
+async def auth_logout(response: Response):
+    """Clear the dashboard session cookie."""
+    response.delete_cookie(key=SESSION_COOKIE, path="/")
+    return {"authenticated": False}
+
+
+@app.get("/api/auth/session")
+async def auth_session(request: Request):
+    """Return the current session state (never exposes the token)."""
+    session = _current_session(request)
+    if not session:
+        return {"authenticated": False, "username": None}
+    return {"authenticated": True, "username": session.get("u")}
+
+
+@app.get("/api/auth/verify")
+async def auth_verify(request: Request):
+    """Internal endpoint used by nginx ``auth_request``.
+
+    Returns 204 when the session is valid and 401 otherwise. The username is
+    forwarded downstream via a header for optional auditing.
+    """
+    session = _current_session(request)
+    if not session:
+        return Response(status_code=401)
+    return Response(status_code=204, headers={"X-Auth-User": str(session.get("u", ""))})
 
 
 def _merge_batch_inputs(existing_inputs: dict | None, new_tasks: list[dict[str, Any]]) -> dict:
@@ -441,30 +613,33 @@ def _merge_batch_inputs(existing_inputs: dict | None, new_tasks: list[dict[str, 
 
 
 async def verify_websocket_api_key(websocket: WebSocket) -> None:
+    """Authenticate a WebSocket connection.
+
+    Accepts either the backend API key (injected by the reverse proxy, or
+    supplied by a trusted service) or a valid dashboard session cookie. The
+    cookie path is what browsers use, since they cannot set custom headers on
+    a WebSocket handshake and we refuse to put secrets in query strings.
     """
-    Verify API key for WebSocket connections.
-    Checks query parameter 'api_key' or 'X-API-Key' header.
-    If LADDR_API_KEY is not set, authentication is disabled.
-    """
-    # If API key is not configured, skip authentication
     if not config.laddr_api_key:
         return
-    
-    # Extract API key from query parameter or headers
+
     api_key = websocket.query_params.get("api_key")
     if not api_key:
-        # Fallback to X-API-Key header
         api_key = websocket.headers.get("X-API-Key")
     if not api_key:
-        # Fallback to Authorization: Bearer <key>
         auth_header = websocket.headers.get("Authorization", "")
         if auth_header.startswith("Bearer "):
             api_key = auth_header[7:].strip()
-    
-    # Validate API key
-    if not api_key or api_key != config.laddr_api_key:
-        await websocket.close(code=1008, reason="Invalid or missing API key")
-        raise ValueError("Invalid or missing API key")
+
+    if api_key and hmac.compare_digest(api_key, config.laddr_api_key):
+        return
+
+    token = websocket.cookies.get(SESSION_COOKIE)
+    if verify_session_token(token, _session_secret()):
+        return
+
+    await websocket.close(code=1008, reason="Invalid or missing credentials")
+    raise ValueError("Invalid or missing credentials")
 
 
 @app.get("/")
@@ -481,45 +656,84 @@ async def root():
 
 @app.get("/api/health")
 async def health():
-    """Return API health status with system components."""
-    # Determine database type
+    """Return API health status with real dependency checks.
+
+    Deliberately unauthenticated so external monitors can poll it. It exposes
+    only component *types* and boolean check results - no connection strings,
+    credentials or error internals.
+    """
     db_type = "PostgreSQL" if "postgresql" in config.database_url else "SQLite"
-    
-    # Determine storage type from endpoint
+
     if "s3.amazonaws.com" in config.storage_endpoint:
         storage_type = "AWS S3"
     elif ":" in config.storage_endpoint and not config.storage_secure:
-        storage_type = "MinIO"  # Local MinIO typically uses port like :9000
+        storage_type = "MinIO"
     else:
         storage_type = "S3-Compatible"
-    
-    # Get queue backend
+
     queue_type = config.queue_backend.upper()
 
-    # Tracing status
+    checks: dict[str, dict[str, Any]] = {}
+
+    # --- Database ---
+    def _check_db() -> None:
+        from sqlalchemy import text
+
+        with database.get_session() as session:
+            session.execute(text("SELECT 1"))
+
+    try:
+        await asyncio.wait_for(asyncio.to_thread(_check_db), timeout=5)
+        checks["database"] = {"ok": True}
+    except Exception as exc:  # noqa: BLE001 - report, never raise
+        logger.warning("Health check: database unavailable: %s", exc)
+        checks["database"] = {"ok": False, "error": type(exc).__name__}
+
+    # --- Message bus / Redis ---
+    try:
+        ok = await asyncio.wait_for(message_bus.health_check(), timeout=5)
+        checks["message_bus"] = {"ok": bool(ok)}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Health check: message bus unavailable: %s", exc)
+        checks["message_bus"] = {"ok": False, "error": type(exc).__name__}
+
+    # --- Object storage ---
+    if storage_backend is None:
+        checks["storage"] = {"ok": False, "error": "not configured"}
+    else:
+        try:
+            await asyncio.wait_for(
+                storage_backend.object_exists(config.storage_bucket, "__laddr_healthcheck__"),
+                timeout=5,
+            )
+            checks["storage"] = {"ok": True}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Health check: storage unavailable: %s", exc)
+            checks["storage"] = {"ok": False, "error": type(exc).__name__}
+
+    # Tracing introspection must never fail the endpoint.
     tracing_backend = "disabled"
     tracing_enabled = False
     try:
-        # First, detect Langfuse client if integration is enabled.
         if getattr(config, "langfuse_enabled", True):
             lf_client = get_langfuse_client()
             if lf_client is not None:
                 tracing_backend = "langfuse"
                 tracing_enabled = True
-        # If Langfuse is not configured, fall back to DB-based tracing.
         if not tracing_enabled and getattr(config, "enable_tracing", True) and getattr(
             database, "tracing_backend_enabled", False
         ):
             tracing_backend = "database"
             tracing_enabled = True
     except Exception:
-        # Health endpoint must never fail because of tracing introspection
         tracing_backend = "unknown"
         tracing_enabled = False
 
-    return {
-        "status": "ok",
-        "version": "0.8.6",
+    healthy = checks["database"]["ok"] and checks["message_bus"]["ok"]
+
+    payload = {
+        "status": "ok" if healthy else "degraded",
+        "version": pkg_version,
         "components": {
             "database": db_type,
             "storage": storage_type,
@@ -529,11 +743,14 @@ async def health():
                 "backend": tracing_backend,
             },
         },
+        "checks": checks,
     }
+    return JSONResponse(status_code=200 if healthy else 503, content=payload)
 
 
 @app.post("/api/jobs")
-async def submit_job(request: SubmitJobRequest, _: None = require_api_key):
+async def submit_job(request: SubmitJobRequest, _: None = require_api_key,
+                     __: None = Depends(rate_limit("jobs"))):
     """
     Submit a new job for execution.
 
@@ -671,7 +888,8 @@ async def replay_job(job_id: str, request: ReplayJobRequest, _: None = require_a
 # --- New Prompt Endpoints (preferred terminology) ---
 
 @app.post("/api/prompts")
-async def submit_prompt(request: SubmitPromptRequest, _: None = require_api_key):
+async def submit_prompt(request: SubmitPromptRequest, _: None = require_api_key,
+                        __: None = Depends(rate_limit("prompts"))):
     """
     Submit a new prompt execution (non-blocking).
 
@@ -1295,6 +1513,17 @@ async def delete_blackboard_key(job_id: str, key: str, _: None = require_api_key
     return {"ok": True}
 
 
+@app.delete("/api/blackboard/{job_id}")
+async def delete_blackboard(job_id: str, _: None = require_api_key):
+    """Delete every blackboard entry for a job (idempotent).
+
+    Useful when purging a job, and by the retention tool. Returns the number of
+    deleted rows so callers can report progress.
+    """
+    deleted = database.delete_blackboard(job_id)
+    return {"ok": True, "job_id": job_id, "deleted": deleted}
+
+
 # --- Legacy Job Endpoints (backward compatibility) ---
 
 @app.get("/api/agents")
@@ -1380,7 +1609,8 @@ async def chat_with_agent(agent_name: str, request: AgentChatRequest, _: None = 
 
 
 @app.post("/api/agents/{agent_name}/batch")
-async def batch_submit_tasks(agent_name: str, request: BatchTasksRequest, _: None = require_api_key):
+async def batch_submit_tasks(agent_name: str, request: BatchTasksRequest, _: None = require_api_key,
+                             __: None = Depends(rate_limit("batches"))):
     """
     Submit multiple tasks to an agent's queue in parallel.
     
@@ -1494,7 +1724,8 @@ async def batch_submit_tasks(agent_name: str, request: BatchTasksRequest, _: Non
 
 
 @app.post("/api/batches/{batch_id}/add-tasks")
-async def add_tasks_to_batch(batch_id: str, request: AddTasksToBatchRequest, _: None = require_api_key):
+async def add_tasks_to_batch(batch_id: str, request: AddTasksToBatchRequest, _: None = require_api_key,
+                             __: None = Depends(rate_limit("batches"))):
     """
     Add more tasks to an existing batch.
     

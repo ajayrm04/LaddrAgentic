@@ -1,69 +1,183 @@
+# Upstream resolution through Docker's embedded DNS. Using variables forces
+# nginx to re-resolve service names, so an API container recreation does not
+# leave the dashboard pointing at a stale IP address.
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+# Preserve the client-facing scheme. TLS terminates at Caddy, so $scheme inside
+# this container is always http; Caddy forwards the real scheme in
+# X-Forwarded-Proto. This matters for the session cookie's Secure flag.
+map $http_x_forwarded_proto $laddr_forwarded_proto {
+    default $http_x_forwarded_proto;
+    ""      $scheme;
+}
+
 server {
     listen 5173;
-    server_name localhost;
-    
-    # Serve static files
+    server_name _;
+
     root /usr/share/nginx/html;
     index index.html;
-    
-    # Enable gzip compression
+
+    client_max_body_size 10m;
+
     gzip on;
-    gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript;
-    
-    # Proxy API requests to backend
-    # API always listens on port 8000 inside container, regardless of host port
-    location /api/ {
-        proxy_pass http://api:8000/api/;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript image/svg+xml;
+
+    # ------------------------------------------------------------------ #
+    # Security headers (no CSP: the graph editor relies on inline styles).
+    # ------------------------------------------------------------------ #
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # ------------------------------------------------------------------ #
+    # Public API endpoints (no session required)
+    # ------------------------------------------------------------------ #
+
+    # Liveness/readiness probe for external monitoring.
+    location = /api/health {
+        set $health_upstream http://api:8000/api/health;
+        proxy_pass $health_upstream;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        
-        # CORS headers (if needed)
-        add_header Access-Control-Allow-Origin *;
-        add_header Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS";
-        add_header Access-Control-Allow-Headers "Authorization, Content-Type";
-        
-        # Handle preflight requests
+        proxy_set_header X-Forwarded-Proto $laddr_forwarded_proto;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 15s;
+    }
+
+    # Login / logout / session state.
+    location ^~ /api/auth/ {
+        set $auth_upstream http://api:8000;
+        proxy_pass $auth_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $laddr_forwarded_proto;
+        # Never trust a client-supplied internal credential header.
+        proxy_set_header X-API-Key "";
+        proxy_set_header Authorization "";
+        proxy_read_timeout 30s;
+    }
+
+    # Public share links. The share token itself is the capability, so these
+    # must stay reachable without a dashboard session - but only for reads.
+    location ^~ /api/reports/shared/ {
+        limit_except GET { deny all; }
+        set $shared_upstream http://api:8000;
+        proxy_pass $shared_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $laddr_forwarded_proto;
+        proxy_set_header X-API-Key "${LADDR_API_KEY}";
+        proxy_set_header Authorization "";
+        proxy_read_timeout 60s;
+    }
+
+    # ------------------------------------------------------------------ #
+    # Authenticated API
+    # ------------------------------------------------------------------ #
+    location /api/ {
+        # CORS preflight is same-origin for this app; answer it without a
+        # session so third-party API clients still behave.
         if ($request_method = OPTIONS) {
             return 204;
         }
+
+        auth_request /_laddr_auth;
+        error_page 401 = @laddr_unauthorized;
+
+        set $api_upstream http://api:8000;
+        proxy_pass $api_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $laddr_forwarded_proto;
+
+        # Server-side credential injection. This ALWAYS overwrites anything the
+        # browser sent, so the API key never leaves the server.
+        proxy_set_header X-API-Key "${LADDR_API_KEY}";
+        proxy_set_header Authorization "";
+
+        # Long-running agent requests (batch wait, chat) can take a while.
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 3600s;
+        proxy_read_timeout 3600s;
+        proxy_buffering off;
     }
-    
-    # Proxy WebSocket connections
-    # API always listens on port 8000 inside container, regardless of host port
+
+    # Internal session validation used by auth_request.
+    location = /_laddr_auth {
+        internal;
+        set $verify_upstream http://api:8000/api/auth/verify;
+        proxy_pass $verify_upstream;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $laddr_forwarded_proto;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 10s;
+    }
+
+    location @laddr_unauthorized {
+        default_type application/json;
+        return 401 '{"detail":"Not authenticated"}';
+    }
+
+    # ------------------------------------------------------------------ #
+    # WebSockets (live traces, container logs, job updates)
+    # ------------------------------------------------------------------ #
     location /ws/ {
-        proxy_pass http://api:8000/ws/;
+        auth_request /_laddr_auth;
+        error_page 401 = @laddr_unauthorized;
+
+        set $ws_upstream http://api:8000;
+        proxy_pass $ws_upstream;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        
-        # WebSocket timeout settings
+        proxy_set_header X-Forwarded-Proto $laddr_forwarded_proto;
+        proxy_set_header X-API-Key "${LADDR_API_KEY}";
+        proxy_set_header Authorization "";
+
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         proxy_buffering off;
     }
-    
-    # React Router - serve index.html for all routes
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
 
-    # Simple health endpoint for container health checks
+    # ------------------------------------------------------------------ #
+    # Static frontend
+    # ------------------------------------------------------------------ #
     location = /health {
         add_header Content-Type text/plain;
         return 200 'ok';
     }
-    
-    # Cache static assets
+
+    # Never cache the HTML shell (it references hashed assets).
+    location = /index.html {
+        add_header Cache-Control "no-store, must-revalidate";
+        add_header X-Content-Type-Options "nosniff" always;
+    }
+
     location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
         expires 1y;
         add_header Cache-Control "public, immutable";
+        access_log off;
+    }
+
+    # React Router - serve index.html for all client routes
+    location / {
+        try_files $uri $uri/ /index.html;
     }
 }
-

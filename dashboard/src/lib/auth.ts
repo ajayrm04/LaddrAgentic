@@ -1,55 +1,75 @@
-import Cookies from 'js-cookie';
+import api from './api';
 
-const AUTH_COOKIE = 'laddr_auth';
+/**
+ * Dashboard authentication.
+ *
+ * The browser never sees the backend API key. Credentials are validated by the
+ * API server, which issues a signed, HttpOnly session cookie. JavaScript can
+ * only read the *username* for display purposes.
+ */
+
+const USER_KEY = 'auth_user';
 
 export interface AuthUser {
   username: string;
   authenticated: boolean;
 }
 
-export const login = (username: string, password: string): boolean => {
-  // Parse DASH_USERS from environment (format: "user1:pass1,user2:pass2")
-  const dashUsers = import.meta.env.VITE_DASH_USERS || 'admin:admin';
-  const userPairs = dashUsers.split(',').map((pair: string) => {
-    const [u, p] = pair.split(':');
-    return { username: u?.trim(), password: p?.trim() };
-  });
+export interface LoginResult {
+  ok: boolean;
+  error?: string;
+}
 
-  const validUser = userPairs.find(
-    (u) => u.username === username && u.password === password
-  );
+function errorMessage(err: unknown): string {
+  const anyErr = err as { response?: { status?: number; data?: { detail?: string } } };
+  const status = anyErr?.response?.status;
+  if (status === 401) return 'Invalid username or password';
+  if (status === 429) return 'Too many attempts. Please wait a minute and try again.';
+  if (status === 503) return 'Dashboard login is not configured on the server.';
+  const detail = anyErr?.response?.data?.detail;
+  return typeof detail === 'string' ? detail : 'Unable to sign in. Please try again.';
+}
 
-  if (validUser) {
-    const token = btoa(`${username}:${Date.now()}`);
-    Cookies.set(AUTH_COOKIE, token, { expires: 7 }); // 7 days
-    localStorage.setItem('auth_token', token);
-    localStorage.setItem('auth_user', username);
-    return true;
+export const login = async (username: string, password: string): Promise<LoginResult> => {
+  try {
+    const response = await api.post('/api/auth/login', { username, password });
+    const name = response.data?.username || username;
+    localStorage.setItem(USER_KEY, name);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: errorMessage(err) };
   }
-
-  return false;
 };
 
-export const logout = () => {
-  Cookies.remove(AUTH_COOKIE);
-  localStorage.removeItem('auth_token');
-  localStorage.removeItem('auth_user');
-};
-
-export const isAuthenticated = (): boolean => {
-  return !!Cookies.get(AUTH_COOKIE);
-};
-
-export const getCurrentUser = (): AuthUser | null => {
-  const token = Cookies.get(AUTH_COOKIE);
-  const username = localStorage.getItem('auth_user');
-
-  if (token && username) {
-    return {
-      username,
-      authenticated: true,
-    };
+export const logout = async (): Promise<void> => {
+  try {
+    await api.post('/api/auth/logout');
+  } catch {
+    // Even if the request fails, drop local state so the UI cannot pretend
+    // the user is still signed in.
   }
+  localStorage.removeItem(USER_KEY);
+};
 
+/** Ask the server whether the current session cookie is valid. */
+export const getSession = async (): Promise<AuthUser | null> => {
+  try {
+    const response = await api.get('/api/auth/session');
+    if (response.data?.authenticated) {
+      const username = response.data.username || 'user';
+      localStorage.setItem(USER_KEY, username);
+      return { username, authenticated: true };
+    }
+  } catch {
+    // fall through
+  }
+  localStorage.removeItem(USER_KEY);
   return null;
+};
+
+/** Synchronous display-only helper (never used for access control). */
+export const getCurrentUser = (): AuthUser | null => {
+  const username = localStorage.getItem(USER_KEY);
+  if (!username) return null;
+  return { username, authenticated: true };
 };

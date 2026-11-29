@@ -11,17 +11,16 @@ export default function Login() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const navigate = useNavigate();
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
     setIsSubmitting(true);
 
-    // Keep the synchronous login flow but reflect a "submitting" state briefly.
-    const ok = login(username, password);
-    if (ok) {
-      navigate('/');
+    const result = await login(username, password);
+    if (result.ok) {
+      navigate('/', { replace: true });
     } else {
-      setError('Invalid username or password');
+      setError(result.error || 'Invalid username or password');
       setIsSubmitting(false);
     }
   };
@@ -98,10 +97,7 @@ export default function Login() {
 
           <div className="mt-6 border-t border-line pt-5 text-center">
             <p className="text-xs text-ink-faint">
-              Default credentials:{' '}
-              <span className="rounded bg-surface-overlay px-1.5 py-0.5 font-mono text-ink-subtle">
-                admin / admin
-              </span>
+              Access is restricted. Contact your administrator for credentials.
             </p>
           </div>
         </Card>

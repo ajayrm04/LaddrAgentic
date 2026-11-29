@@ -83,9 +83,7 @@ services:
     image: laddr-dashboard:local
     ports:
     - 5173:5173
-    environment:
-    - VITE_API_URL=http://api:${API_PORT:-8000}
-    - VITE_DASH_USERS=${LADDR_DASH_USERS:-admin:admin}
+    env_file: .env
     depends_on:
     - api
   coordinator_worker:

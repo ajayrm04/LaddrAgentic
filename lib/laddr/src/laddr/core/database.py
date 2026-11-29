@@ -797,6 +797,16 @@ class DatabaseService:
             session.delete(r)
         return True
 
+    def delete_blackboard(self, job_id: str) -> int:
+        """Delete all blackboard entries for a job. Returns rows removed."""
+        with self.get_session() as session:
+            deleted = (
+                session.query(BlackboardEntry)
+                .filter(BlackboardEntry.job_id == job_id)
+                .delete(synchronize_session=False)
+            )
+        return int(deleted or 0)
+
     def get_job_traces(self, job_ids: str | list[str]) -> list[dict]:
         """Get all traces for one or more jobs."""
         if isinstance(job_ids, str):

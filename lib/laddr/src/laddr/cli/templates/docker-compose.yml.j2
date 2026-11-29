@@ -62,8 +62,10 @@ services:
     ports:
       - "5173:5173"
     environment:
-      - VITE_API_URL=http://api:${API_PORT:-8000}
-      - VITE_DASH_USERS=${LADDR_DASH_USERS:-admin:admin}
+      # Dashboard credentials and the API key are validated/injected
+      # server-side by nginx; they are never compiled into the JS bundle.
+      - LADDR_DASH_USERS=${LADDR_DASH_USERS:?LADDR_DASH_USERS must be set}
+      - LADDR_API_KEY=${LADDR_API_KEY:?LADDR_API_KEY must be set}
     depends_on:
       - api
 

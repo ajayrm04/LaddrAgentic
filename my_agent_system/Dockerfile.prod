@@ -1,0 +1,52 @@
+# Production image for the Laddr API + workers.
+#
+# Build context: the repository ROOT (so the custom laddr source under
+# lib/laddr/src can be baked in deterministically instead of relying on a
+# host bind mount).
+#
+#   docker build -f my_agent_system/Dockerfile.prod -t laddr-api:prod .
+
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# The local source comes FIRST on PYTHONPATH so it always shadows the PyPI
+# `laddr` package that requirements.txt may install.
+ENV PYTHONPATH=/app/lib/laddr/src:/app \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc \
+        curl \
+        postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+
+# Dependencies first (cached layer)
+COPY my_agent_system/requirements.txt ./requirements.txt
+RUN python -m pip install --upgrade pip --index-url https://pypi.org/simple && \
+    python -m pip install --no-cache-dir --retries 10 --timeout 120 \
+    --index-url https://pypi.org/simple -r requirements.txt
+
+# Application code (agents, tools, config, etc.)
+COPY my_agent_system/ /app/
+
+# Custom framework source - copied AFTER the app so nothing can overwrite it.
+COPY lib/laddr/src /app/lib/laddr/src
+
+# Fail the build if the custom source is not the one that will be imported.
+RUN python -c "import laddr; p=laddr.__file__.replace('\\\\','/'); assert p.startswith('/app/lib/laddr/src/'), 'wrong laddr package imported: '+p; import laddr.api.main; print('laddr imported from', p)"
+
+# Run unprivileged. The container talks to Docker (if enabled) through a
+# restricted socket proxy, never the host socket directly.
+RUN useradd --create-home --uid 10001 laddr && chown -R laddr:laddr /app
+USER laddr
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD curl -fsS http://localhost:8000/api/health || exit 1
+
+CMD ["python", "-m", "laddr.api.main"]

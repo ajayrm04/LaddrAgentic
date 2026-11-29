@@ -82,9 +82,9 @@ export default function Sidebar({
       .join('');
   }, [user?.username]);
 
-  const handleLogout = () => {
-    logout();
-    navigate('/login');
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login', { replace: true });
   };
 
   const linkClass = (isActive: boolean) =>

@@ -59,8 +59,10 @@ from typing import Any, Protocol
 import logging
 import os
 
-from pydantic import BaseModel, Field
-from pydantic_settings import BaseSettings
+from typing import Annotated
+
+from pydantic import BaseModel, Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode
 import yaml
 
 logger = logging.getLogger(__name__)
@@ -165,7 +167,10 @@ class LaddrConfig(BaseSettings):
     # API
     api_host: str = Field(default="0.0.0.0", description="API server host")
     api_port: int = Field(default=8000, description="API server port")
-    api_cors_origins: list[str] = Field(
+    # NoDecode: accept comma-separated env values as well as JSON arrays.
+    # Without it pydantic-settings tries to JSON-decode the raw env string
+    # before our validator runs, which breaks values like "https://a,https://b".
+    api_cors_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:5173"],
         description="Allowed CORS origins (avoid * in production)"
     )
@@ -246,6 +251,58 @@ class LaddrConfig(BaseSettings):
     laddr_api_key: str | None = Field(
         default=None, description="API key for protecting API routes. If set, all routes require this key."
     )
+
+    # Server-side dashboard session (HMAC-signed cookie)
+    laddr_session_secret: str | None = Field(
+        default=None,
+        description=(
+            "Secret used to sign dashboard session cookies. Set explicitly in "
+            "production; otherwise derived from the API key / dashboard users."
+        ),
+    )
+    laddr_session_ttl_hours: float = Field(
+        default=168.0, description="Dashboard session lifetime in hours (default 7 days)"
+    )
+    laddr_cookie_secure: str = Field(
+        default="auto",
+        description="Session cookie Secure flag: 'auto' (follow X-Forwarded-Proto), 'true' or 'false'",
+    )
+
+    # Reverse proxy trust (X-Real-IP / X-Forwarded-For for rate limiting)
+    trust_proxy_headers: bool = Field(
+        default=True,
+        description="Trust X-Real-IP / X-Forwarded-For from the reverse proxy (API must not be publicly exposed)",
+    )
+
+    # Rate limiting for cost-bearing endpoints (job/prompt/batch submission)
+    rate_limit_enabled: bool = Field(default=True, description="Enable submission rate limiting")
+    rate_limit_requests: int = Field(default=30, description="Allowed submissions per window per client")
+    rate_limit_window_seconds: int = Field(default=60, description="Rate limit window in seconds")
+
+    # Data retention (used by tools/retention.py; never runs automatically)
+    retention_trace_days: int = Field(default=30, description="Delete traces older than N days")
+    retention_batch_days: int = Field(default=90, description="Delete batches older than N days")
+    retention_prompt_days: int = Field(default=90, description="Delete prompt executions older than N days")
+
+    @field_validator("api_cors_origins", mode="before")
+    @classmethod
+    def _split_cors_origins(cls, value: Any) -> Any:
+        """Accept both JSON arrays and comma-separated strings for CORS origins."""
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return []
+            if raw.startswith("["):
+                import json as _json
+
+                try:
+                    parsed = _json.loads(raw)
+                    if isinstance(parsed, list):
+                        return [str(item).strip() for item in parsed if str(item).strip()]
+                except Exception:
+                    pass
+            return [item.strip() for item in raw.split(",") if item.strip()]
+        return value
 
     class Config:
         env_file = ".env"
