@@ -223,6 +223,28 @@ backup first if the release touches models.
 | Public share links | `/api/reports/shared/*` is readable without a session (the token is the capability) but not writable. |
 | Logs page | Requires the socket proxy; it can list containers and stream logs only. |
 
+### Choosing a model per run
+
+The Playground has a **Model** selector. It sends `llm_backend` / `llm_model`
+with a single run, so no container restart is needed when switching models.
+
+- Only providers whose key is present in `.env` can be selected. `Settings →
+  LLM Providers` shows which ones are configured.
+- Available presets: Gemini (`gemini-2.5-flash`), Groq
+  (`qwen/qwen3.8-27b`), OpenAI (`gpt-4o-mini`) and OpenRouter
+  (`openai/gpt-4o-mini`). The model field also accepts a custom ID.
+- Adding a new provider key requires **one** recreate:
+  `docker compose -f docker-compose.prod.yml up -d` (a plain `restart` keeps
+  the old environment).
+- To use OpenRouter through the OpenAI provider, set
+  `OPENAI_API_KEY=sk-or-v1-...` and
+  `OPENAI_BASE_URL=https://openrouter.ai/api/v1`; then use OpenRouter model IDs
+  such as `openai/gpt-4o-mini`. Alternatively set `OPENROUTER_API_KEY` and pick
+  the **OpenRouter** provider.
+- Per-agent defaults in `.env` (`LLM_BACKEND_<AGENT>` /
+  `LLM_MODEL_<AGENT>`) still apply when the selector is left on "Server
+  default".
+
 ---
 
 ## 11. Troubleshooting
@@ -235,6 +257,8 @@ backup first if the release touches models.
 | `502` from Caddy | `dashboard` unhealthy: `docker compose logs dashboard` |
 | Health `503` | Inspect `checks` in the response; usually Postgres/Redis/MinIO not ready |
 | Certificate not issued | DNS not pointing at the VM, or 80/443 blocked |
+| Model selector says "key not configured" | Add the provider key to `.env` and recreate the stack (`up -d`), not just `restart` |
+| OpenRouter returns "not a valid model ID" | Use fully-qualified IDs (`openai/gpt-4o-mini`), not bare OpenAI names |
 
 Useful commands:
 

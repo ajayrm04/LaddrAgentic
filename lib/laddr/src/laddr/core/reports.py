@@ -890,14 +890,17 @@ class ReportService:
         answer: str,
         sources: list[ReportSource],
         agent_name: str | None = None,
+        llm_backend: str | None = None,
+        llm_model: str | None = None,
     ) -> ReportDraft | None:
         if self.llm_factory is None:
             return None
 
         # Resolve the backend the same way the agent runtime does:
-        # explicit report override -> per-agent env -> global config.
-        override = os.getenv("LADDR_REPORTS_LLM") or None
-        model = os.getenv("LADDR_REPORTS_LLM_MODEL") or None
+        # per-run selection -> explicit report override -> per-agent env ->
+        # global config.
+        override = llm_backend or os.getenv("LADDR_REPORTS_LLM") or None
+        model = llm_model or os.getenv("LADDR_REPORTS_LLM_MODEL") or None
         if agent_name:
             key = re.sub(r"[^A-Za-z0-9]", "_", agent_name).upper()
             override = override or os.getenv(f"LLM_BACKEND_{key}") or None
@@ -938,6 +941,8 @@ class ReportService:
         traces: list[dict] | None = None,
         agent_name: str | None = None,
         force: bool = False,
+        llm_backend: str | None = None,
+        llm_model: str | None = None,
     ) -> dict | None:
         """Build and persist a report for a completed prompt execution.
 
@@ -965,7 +970,14 @@ class ReportService:
         draft: ReportDraft | None = None
         try:
             draft = await asyncio.wait_for(
-                self._llm_draft(question, text, sources, agent_name=agent_name),
+                self._llm_draft(
+                    question,
+                    text,
+                    sources,
+                    agent_name=agent_name,
+                    llm_backend=llm_backend,
+                    llm_model=llm_model,
+                ),
                 timeout=self.timeout_seconds,
             )
         except asyncio.TimeoutError:

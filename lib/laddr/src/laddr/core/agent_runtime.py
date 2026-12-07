@@ -176,6 +176,12 @@ class Agent:
                 self._llm_params = dict(self.llm.default_params)  # type: ignore[attr-defined]
         except Exception:
             self._llm_params = {}
+        # Per-run provider/model selection applied by ``handle()``.  Worker
+        # processes reuse agent instances, so we remember both the override and
+        # the original LLM to restore it once the task is done.
+        self._llm_override: dict[str, str | None] | None = None
+        self._base_llm: Any | None = None
+        self._base_llm_params: dict = {}
         self.cache_backend = self.factory.create_cache_backend()
         self.storage = self.factory.create_storage_backend()
 
@@ -671,6 +677,62 @@ class Agent:
         except Exception:
             pass
 
+    def _refresh_llm_params(self) -> None:
+        """Reload optional default generation parameters from the active LLM."""
+        params: dict = {}
+        try:
+            if hasattr(self.llm, "default_params") and isinstance(self.llm.default_params, dict):  # type: ignore[attr-defined]
+                params = dict(self.llm.default_params)  # type: ignore[attr-defined]
+        except Exception:
+            params = {}
+        self._llm_params = params
+
+    def _apply_llm_override(self, backend: str | None, model: str | None) -> None:
+        """Swap the LLM for one task, or restore the configured one.
+
+        The dashboard sends ``_llm_backend`` / ``_llm_model`` with each run.
+        Worker processes reuse agent instances, so a task without an override
+        must undo a selection made by a previous task.
+        """
+        backend = (backend or "").strip() or None
+        model = (model or "").strip() or None
+
+        if not backend and not model:
+            if self._llm_override is not None:
+                try:
+                    if self._base_llm is not None:
+                        self.llm = self._base_llm
+                        self._llm_params = dict(self._base_llm_params)
+                except Exception:
+                    logger.exception("Failed to restore configured LLM backend")
+                self._llm_override = None
+            return
+
+        try:
+            if self._llm_override is None:
+                self._base_llm = self.llm
+                self._base_llm_params = dict(self._llm_params)
+            self.llm = self.factory.create_llm_backend(
+                override=backend,
+                model_override=model,
+                agent_name=self.config.name,
+            )
+            self._llm_override = {"backend": backend, "model": model}
+            self._refresh_llm_params()
+            logger.info(
+                "Applied per-run LLM selection for %s: backend=%s model=%s",
+                self.config.name,
+                backend or "(config)",
+                model or "(default)",
+            )
+        except Exception:
+            logger.exception("Failed to apply per-run LLM override")
+            # Restore the previous selection so the task still has a usable LLM.
+            if self._base_llm is not None:
+                self.llm = self._base_llm
+                self._llm_params = dict(self._base_llm_params)
+            self._llm_override = None
+
     async def handle(self, task: dict) -> dict:
         """
         Handle a task: plan, execute, return result.
@@ -689,6 +751,9 @@ class Agent:
         # Set up job context (support both job_id and prompt_id for compatibility)
         execution_id = task.get("prompt_id") or task.get("job_id") or str(uuid.uuid4())
         self.current_job_id = execution_id  # Keep internal name for now
+
+        # Apply the dashboard's per-run provider/model selection (if any).
+        self._apply_llm_override(task.get("_llm_backend"), task.get("_llm_model"))
 
         # Bind a per-task blackboard context. This is what guarantees that
         # blackboard tool calls resolve to *this* agent's database/job even when
@@ -1258,6 +1323,15 @@ class Agent:
         # This ensures all traces from delegated agents belong to the same job
         if self.current_job_id and "job_id" not in payload:
             payload = {**payload, "job_id": self.current_job_id}
+
+        # Propagate a per-run provider/model selection so delegated agents use
+        # the same model as the agent that started the run.
+        override = getattr(self, "_llm_override", None)
+        if isinstance(override, dict):
+            if override.get("backend") and "_llm_backend" not in payload:
+                payload = {**payload, "_llm_backend": override["backend"]}
+            if override.get("model") and "_llm_model" not in payload:
+                payload = {**payload, "_llm_model": override["model"]}
 
         task_id = await self.bus.publish_task(agent_name, payload)
 

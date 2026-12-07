@@ -22,6 +22,7 @@ import { Link } from "react-router-dom";
 import BlackboardRunView from "../components/BlackboardRunView";
 import { Card, CardBody, CardHeader, PageHeader } from "../components/ui";
 import { useAgents } from "../lib/queries/agents";
+import { useLlmProviders } from "../lib/queries/llm";
 import {
   useRunPlayground,
   useCancelPlayground,
@@ -437,6 +438,7 @@ function SpanTreeNode({ span, depth }: { span: Span; depth: number }) {
 
 export default function Playground() {
   const { data: agents } = useAgents();
+  const { data: llmData } = useLlmProviders();
   const runPlayground = useRunPlayground();
   const cancelPlayground = useCancelPlayground();
 
@@ -445,6 +447,66 @@ export default function Playground() {
   const [mode, setMode] = useState<"single" | "sequential" | "blackboard">("single");
   const [selectedAgent, setSelectedAgent] = useState("");
   const [selectedAgents, setSelectedAgents] = useState<string[]>([]);
+
+  // Per-run provider/model selection. Remembered locally so a reload keeps the
+  // operator's last choice; the server remains the source of truth for which
+  // providers actually have credentials.
+  const [llmBackend, setLlmBackend] = useState<string>(() => {
+    try {
+      return localStorage.getItem("laddr.llm.backend") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [llmModel, setLlmModel] = useState<string>(() => {
+    try {
+      return localStorage.getItem("laddr.llm.model") || "";
+    } catch {
+      return "";
+    }
+  });
+
+  const llmProviders = llmData?.providers ?? [];
+  const activeProvider = llmProviders.find((p) => p.id === llmBackend);
+
+  // Reconcile the saved selection with the providers the server reports.
+  useEffect(() => {
+    if (llmProviders.length === 0) return;
+
+    if (llmBackend && (!activeProvider || !activeProvider.configured)) {
+      const fallback =
+        llmProviders.find(
+          (p) => p.id === llmData?.default?.backend && p.configured
+        ) || llmProviders.find((p) => p.configured);
+      setLlmBackend(fallback?.id || "");
+      setLlmModel(fallback?.default_model || "");
+      return;
+    }
+
+    // Only fill in a model when none is set; a custom model ID typed by the
+    // operator must not be overwritten by the preset list.
+    if (activeProvider && !llmModel) {
+      setLlmModel(activeProvider.default_model);
+    }
+  }, [llmProviders, llmBackend, llmModel, activeProvider, llmData?.default?.backend]);
+
+  // Persist the selection so returning to the Playground is predictable.
+  useEffect(() => {
+    try {
+      if (llmBackend) localStorage.setItem("laddr.llm.backend", llmBackend);
+      else localStorage.removeItem("laddr.llm.backend");
+      if (llmModel) localStorage.setItem("laddr.llm.model", llmModel);
+      else localStorage.removeItem("laddr.llm.model");
+    } catch {
+      // localStorage can be unavailable in private browsing; ignore.
+    }
+  }, [llmBackend, llmModel]);
+
+  const handleProviderChange = (value: string) => {
+    setLlmBackend(value);
+    const provider = llmProviders.find((p) => p.id === value);
+    setLlmModel(provider?.default_model || "");
+  };
 
   // Live trace state
   const [activePlaygroundId, setActivePlaygroundId] = useState<string | null>(
@@ -486,6 +548,13 @@ export default function Playground() {
       setShowTraces(false);
 
       const payload = { query: promptText };
+      const llmSelection = llmBackend
+        ? {
+            llm_backend: llmBackend,
+            llm_model: llmModel || activeProvider?.default_model,
+          }
+        : {};
+
       const reqBody =
         mode === "sequential"
           ? {
@@ -493,6 +562,7 @@ export default function Playground() {
               inputs: payload,
               mode: "sequential",
               agents: selectedAgents,
+              ...llmSelection,
             }
           : mode === "blackboard"
           ? {
@@ -500,11 +570,13 @@ export default function Playground() {
               inputs: payload,
               mode: "blackboard",
               agents: selectedAgents,
+              ...llmSelection,
             }
           : {
               prompt_name: selectedAgent || "coordinator",
               inputs: payload,
               mode: "single",
+              ...llmSelection,
             };
 
       const res = await runPlayground.mutateAsync(reqBody);
@@ -1011,6 +1083,56 @@ Example: Research the top 5 programming languages in 2024 and write a comparison
             <p className="mt-2 text-xs text-ink-faint">
               {MODE_OPTIONS.find((o) => o.id === mode)?.hint}
             </p>
+          </div>
+
+          {/* Model Selection */}
+          <div className="flex-none px-6 py-4 border-b border-line">
+            <div className="caption mb-3">Model</div>
+            <select
+              aria-label="LLM provider"
+              className="input h-9 py-0 text-sm"
+              value={llmBackend}
+              onChange={(e) => handleProviderChange(e.target.value)}
+            >
+              <option value="">Server default</option>
+              {llmProviders.map((provider) => (
+                <option
+                  key={provider.id}
+                  value={provider.id}
+                  disabled={!provider.configured}
+                >
+                  {provider.label}
+                  {provider.configured ? "" : " — key not configured"}
+                </option>
+              ))}
+            </select>
+
+            {activeProvider ? (
+              <>
+                <input
+                  aria-label="LLM model"
+                  className="input mt-2 h-9 py-0 font-mono text-sm"
+                  list="llm-model-options"
+                  value={llmModel}
+                  onChange={(e) => setLlmModel(e.target.value)}
+                  placeholder="Model ID"
+                  spellCheck={false}
+                />
+                <datalist id="llm-model-options">
+                  {activeProvider.models.map((model) => (
+                    <option key={model} value={model} />
+                  ))}
+                </datalist>
+                <p className="mt-2 text-xs text-ink-faint">
+                  {activeProvider.notes || "Applies to this run only."}
+                </p>
+              </>
+            ) : (
+              <p className="mt-2 text-xs text-ink-faint">
+                Uses the server default model. Pick a provider to override it
+                for this run only.
+              </p>
+            )}
           </div>
 
           {/* Agent Selection */}

@@ -57,8 +57,10 @@ class OpenAILLM(LLMBase):
 
     def _needs_max_completion_tokens(self, model: str) -> bool:
         """Check if model requires max_completion_tokens instead of max_tokens."""
-        # Models like gpt-5-mini, o1, o3, etc. use max_completion_tokens
-        model_lower = model.lower()
+        # Models like gpt-5-mini, o1, o3, etc. use max_completion_tokens.
+        # Gateways such as OpenRouter prefix the model with the vendor
+        # ("openai/o3-mini"), so strip that before matching.
+        model_lower = model.lower().rsplit("/", 1)[-1]
         return (
             model_lower.startswith("gpt-5") or
             model_lower.startswith("o1") or

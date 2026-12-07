@@ -58,16 +58,27 @@ export const useRunPlayground = () => {
       prompt_name, 
       inputs, 
       mode, 
-      agents 
+      agents,
+      llm_backend,
+      llm_model,
     }: { 
       prompt_name: string; 
       inputs?: Record<string, any>;
       mode?: string;
       agents?: string[];
+      llm_backend?: string;
+      llm_model?: string;
     }) => {
       const { data } = await api.post<{ prompt_id: string; status: string; agent: string; mode?: string; agents?: string[] }>(
         '/api/prompts',
-        { prompt_name, inputs: inputs || {}, mode, agents }
+        {
+          prompt_name,
+          inputs: inputs || {},
+          mode,
+          agents,
+          ...(llm_backend ? { llm_backend } : {}),
+          ...(llm_backend && llm_model ? { llm_model } : {}),
+        }
       );
       return data;
     },

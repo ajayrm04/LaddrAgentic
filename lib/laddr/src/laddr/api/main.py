@@ -46,6 +46,12 @@ from laddr.core.reports import (
     extract_question,
 )
 from laddr.core.graphs import GraphExecutor, GraphValidationError, validate_graph
+from laddr.core.llm_catalog import (
+    catalog as llm_catalog,
+    selection_payload,
+    server_default as llm_server_default,
+    validate_selection as validate_llm_selection,
+)
 from laddr.core.auth import (
     SESSION_COOKIE,
     cookie_secure,
@@ -77,6 +83,9 @@ class SubmitPromptRequest(BaseModel):
     mode: str = "single"  # "single", "sequential", or "blackboard"
     agents: list[str] | None = None  # For sequential mode: ordered list of agents
     stream: bool = True  # Enable live token streaming to the dashboard
+    # Optional per-run provider/model selection from the dashboard.
+    llm_backend: str | None = None
+    llm_model: str | None = None
 
 
 class CancelPromptResponse(BaseModel):
@@ -95,6 +104,8 @@ class AgentChatRequest(BaseModel):
     message: str
     wait: bool = True
     timeout: int = 30
+    llm_backend: str | None = None
+    llm_model: str | None = None
 
 
 class BatchTasksRequest(BaseModel):
@@ -102,6 +113,8 @@ class BatchTasksRequest(BaseModel):
     tasks: list[dict[str, Any]]  # List of task payloads
     wait: bool = False  # Whether to wait for responses
     batch_id: str | None = None  # Optional: use existing batch_id for trace grouping
+    llm_backend: str | None = None
+    llm_model: str | None = None
 
 
 class AddTasksToBatchRequest(BaseModel):
@@ -109,6 +122,8 @@ class AddTasksToBatchRequest(BaseModel):
     agent_name: str  # Agent to run (e.g., "aggregator")
     tasks: list[dict[str, Any]]  # Tasks to add (usually 1 task for aggregator)
     wait: bool = False
+    llm_backend: str | None = None
+    llm_model: str | None = None
 
 
 class LoginRequest(BaseModel):
@@ -127,6 +142,26 @@ class BackfillReportsRequest(BaseModel):
     prompt_ids: list[str] | None = None
     limit: int = 20
     force: bool = False
+
+
+def _resolve_llm_selection(
+    backend: str | None, model: str | None
+) -> tuple[str | None, str | None]:
+    """Validate a dashboard provider/model choice against the running config.
+
+    Raises a 400 with a user-facing message when the provider is unknown or
+    the server has no key configured for it.
+    """
+    cfg = globals().get("config")
+    try:
+        return validate_llm_selection(
+            backend,
+            model,
+            config=cfg,
+            openai_base_url=getattr(cfg, "openai_base_url", None) if cfg else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 class GraphNodeModel(BaseModel):
@@ -276,11 +311,20 @@ async def _run_sequential_chain(runner: AgentRunner, agent_names: list[str], inp
     current_input = inputs
     last_result = None
     results = []
-    
+
+    # The per-run provider/model selection must survive each hand-off between
+    # agents; the next agent receives the previous agent's output, so re-attach
+    # the private override keys explicitly.
+    llm_selection = {
+        key: value
+        for key, value in (inputs or {}).items()
+        if key in ("_llm_backend", "_llm_model") and value
+    }
+
     for agent_name in agent_names:
         try:
             run_inputs = current_input if isinstance(current_input, dict) else {"input": current_input, "text": str(current_input)}
-            run_inputs = {**run_inputs, "stream": stream}
+            run_inputs = {**run_inputs, "stream": stream, **llm_selection}
             result = await runner.run(run_inputs, agent_name=agent_name, job_id=job_id)
             
             if result.get("status") == "error":
@@ -885,6 +929,31 @@ async def replay_job(job_id: str, request: ReplayJobRequest, _: None = require_a
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# --- LLM provider selection (dashboard) ---
+
+@app.get("/api/llm/providers")
+async def list_llm_providers(_: None = require_api_key):
+    """
+    List the LLM providers available to dashboard runs.
+
+    Only a boolean ``configured`` flag is exposed per provider; API keys are
+    never returned to the browser.
+    """
+    cfg = globals().get("config")
+    try:
+        providers = llm_catalog(
+            config=cfg,
+            openai_base_url=getattr(cfg, "openai_base_url", None) if cfg else None,
+        )
+        return {
+            "providers": providers,
+            "default": llm_server_default(cfg),
+        }
+    except Exception as e:
+        logger.exception("Failed to list LLM providers")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # --- New Prompt Endpoints (preferred terminology) ---
 
 @app.post("/api/prompts")
@@ -899,6 +968,14 @@ async def submit_prompt(request: SubmitPromptRequest, _: None = require_api_key,
     - Supports sequential mode: runs multiple agents in order, piping output
     """
     try:
+        # Validate the optional per-run provider/model selection before creating
+        # the prompt record so an invalid choice cannot leave a failed run behind.
+        run_backend, run_model = _resolve_llm_selection(
+            request.llm_backend, request.llm_model
+        )
+        execution_inputs = dict(request.inputs or {})
+        execution_inputs.update(selection_payload(run_backend, run_model))
+
         # Create prompt record first and mark as running
         prompt_id = database.create_prompt(None, request.prompt_name, request.inputs)
         database.update_prompt_status(prompt_id, "running")
@@ -909,9 +986,9 @@ async def submit_prompt(request: SubmitPromptRequest, _: None = require_api_key,
                 
                 # Sequential mode: run multiple agents in order
                 if request.mode == "sequential" and request.agents and len(request.agents) > 1:
-                    result = await _run_sequential_chain(runner, request.agents, request.inputs, pid, stream=request.stream)
+                    result = await _run_sequential_chain(runner, request.agents, execution_inputs, pid, stream=request.stream)
                 elif request.mode == "blackboard" and request.agents and len(request.agents) > 1:
-                    result = await _run_blackboard_chain(runner, request.agents, request.inputs, pid, stream=request.stream)
+                    result = await _run_blackboard_chain(runner, request.agents, execution_inputs, pid, stream=request.stream)
                 else:
                     # Single agent mode (default)
                     # For single-mode prompt executions initiated from the API UI,
@@ -919,7 +996,7 @@ async def submit_prompt(request: SubmitPromptRequest, _: None = require_api_key,
                     # cross-agent delegation (e.g., researcher delegating to coordinator).
                     # However, allow delegation if the user is directly prompting the
                     # coordinator, since delegation is the coordinator's primary function.
-                    inputs_for_run = dict(request.inputs or {})
+                    inputs_for_run = dict(execution_inputs)
                     inputs_for_run["stream"] = request.stream
                     
                     # Only disable delegation if NOT prompting the coordinator
@@ -974,6 +1051,8 @@ async def submit_prompt(request: SubmitPromptRequest, _: None = require_api_key,
                             answer=sanitized_outputs,
                             traces=traces,
                             agent_name=request.prompt_name,
+                            llm_backend=run_backend,
+                            llm_model=run_model,
                         )
                     except Exception:
                         logger.exception("Report compilation failed for prompt %s", pid)
@@ -1572,11 +1651,14 @@ async def chat_with_agent(agent_name: str, request: AgentChatRequest, _: None = 
         Agent response or task_id
     """
     try:
-        # Publish task
-        task_id = await message_bus.publish_task(
-            agent_name,
-            {"message": request.message}
+        run_backend, run_model = _resolve_llm_selection(
+            request.llm_backend, request.llm_model
         )
+        task_payload: dict[str, Any] = {"message": request.message}
+        task_payload.update(selection_payload(run_backend, run_model))
+
+        # Publish task
+        task_id = await message_bus.publish_task(agent_name, task_payload)
 
         if request.wait:
             # Wait for response
@@ -1620,6 +1702,11 @@ async def batch_submit_tasks(agent_name: str, request: BatchTasksRequest, _: Non
     Returns immediately with task IDs (non-blocking by default).
     """
     try:
+        run_backend, run_model = _resolve_llm_selection(
+            request.llm_backend, request.llm_model
+        )
+        llm_selection = selection_payload(run_backend, run_model)
+
         # Generate batch_id (unique identifier for the batch)
         batch_id = request.batch_id or str(uuid.uuid4())
         
@@ -1638,8 +1725,11 @@ async def batch_submit_tasks(agent_name: str, request: BatchTasksRequest, _: Non
             job_ids.append(job_id)
             trace_ids.append(trace_id)
             
-            # Include job_id, trace_id, and batch_id in task payload
+            # Include job_id, trace_id, and batch_id in task payload. The batch
+            # level LLM selection is applied first so an individual task can
+            # still override it.
             task_with_job = {
+                **llm_selection,
                 **task_payload,
                 "job_id": job_id,  # Unique job_id for each task
                 "trace_id": trace_id,  # Unique trace_id for each task
@@ -1733,6 +1823,11 @@ async def add_tasks_to_batch(batch_id: str, request: AddTasksToBatchRequest, _: 
     Each new task gets its own unique job_id, but all are grouped under the batch_id.
     """
     try:
+        run_backend, run_model = _resolve_llm_selection(
+            request.llm_backend, request.llm_model
+        )
+        llm_selection = selection_payload(run_backend, run_model)
+
         # Verify batch exists and is still running
         batch = database.get_batch(batch_id)
         if not batch:
@@ -1756,6 +1851,7 @@ async def add_tasks_to_batch(batch_id: str, request: AddTasksToBatchRequest, _: 
             
             # Each task gets its own job_id, but links back to the batch
             task_with_job = {
+                **llm_selection,
                 **task_payload,
                 "job_id": job_id,  # Unique job_id for each task
                 "trace_id": trace_id,

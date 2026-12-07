@@ -223,6 +223,13 @@ class LaddrConfig(BaseSettings):
     openai_api_key: str | None = Field(
         default=None, description="OpenAI API key"
     )
+    openrouter_api_key: str | None = Field(
+        default=None, description="OpenRouter API key"
+    )
+    openrouter_base_url: str | None = Field(
+        default=None,
+        description="OpenRouter base URL (defaults to https://openrouter.ai/api/v1)",
+    )
     anthropic_api_key: str | None = Field(
         default=None, description="Anthropic API key"
     )
@@ -438,6 +445,13 @@ class BackendFactory:
         if backend_name == "openai":
             from .llm import OpenAILLM
             return OpenAILLM(self.config.openai_api_key, model, base_url=self.config.openai_base_url)
+        if backend_name == "openrouter":
+            from .llm import OpenAILLM
+            base_url = (
+                self.config.openrouter_base_url
+                or "https://openrouter.ai/api/v1"
+            )
+            return OpenAILLM(self.config.openrouter_api_key, model, base_url=base_url)
         if backend_name == "anthropic":
             from .llm import AnthropicLLM
             return AnthropicLLM(self.config.anthropic_api_key, model)

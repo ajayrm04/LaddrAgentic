@@ -243,6 +243,15 @@ class TaskDelegationTool:
             "delegated_at": datetime.utcnow().isoformat()
         }
 
+        # Propagate the run's provider/model selection (dashboard Playground)
+        # so delegated workers use the same model as the caller.
+        override = getattr(self.agent, "_llm_override", None) if self.agent else None
+        if isinstance(override, dict):
+            if override.get("backend") and "_llm_backend" not in payload:
+                payload["_llm_backend"] = override["backend"]
+            if override.get("model") and "_llm_model" not in payload:
+                payload["_llm_model"] = override["model"]
+
         # CRITICAL: Propagate job_id from parent agent to maintain single job context
         # This ensures all traces from delegated agents belong to the same job
         # Priority: 1) Injected parent_job_id (runtime), 2) Agent's current_job_id (fallback)
@@ -279,6 +288,12 @@ class TaskDelegationTool:
                 "artifact_size_kb": payload_size_kb,
                 "description": task_description
             }
+            # Keep the per-run model selection on the slimmed-down payload.
+            if isinstance(override, dict):
+                if override.get("backend"):
+                    payload["_llm_backend"] = override["backend"]
+                if override.get("model"):
+                    payload["_llm_model"] = override["model"]
 
         # Publish task to message queue
         task_id = await self.message_bus.publish_task(agent_name, payload)
