@@ -38,6 +38,7 @@ cd "$COMPOSE_DIR" || die "cannot cd to $COMPOSE_DIR"
 COMPOSE_ENV_ARGS=()
 if [ -n "${ENV_FILE:-}" ]; then
     COMPOSE_ENV_ARGS+=(--env-file "$ENV_FILE")
+    export ENV_FILE
 fi
 
 log "starting backup -> $BACKUP_DIR"

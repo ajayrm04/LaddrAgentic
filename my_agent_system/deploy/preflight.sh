@@ -14,6 +14,9 @@ COMPOSE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 ENV_FILE="${ENV_FILE:-$COMPOSE_DIR/.env}"
 COMPOSE_FILE="${COMPOSE_FILE:-$COMPOSE_DIR/docker-compose.prod.yml}"
 
+# Let the compose file's ${ENV_FILE:-.env} reference resolve to this file.
+export ENV_FILE
+
 fail=0
 warn=0
 ok()   { printf '  [ok]   %s\n' "$*"; }
@@ -54,6 +57,48 @@ require STORAGE_ACCESS_KEY 8
 require STORAGE_SECRET_KEY 12
 require GEMINI_API_KEY 10
 require LADDR_DOMAIN 3
+
+[ "$(get LADDR_SESSION_SECRET)" = "$(get LADDR_API_KEY)" ] \
+    && note "LADDR_SESSION_SECRET equals LADDR_API_KEY (use independent secrets)"
+if [ -z "$(get SERPER_API_KEY)" ]; then
+    note "SERPER_API_KEY is unset; the researcher web_search tool will return an error"
+fi
+
+echo
+echo "Database"
+DB_URL="$(get DATABASE_URL)"
+DB_PW="$(get POSTGRES_PASSWORD)"
+if [ -z "$DB_URL" ]; then
+    bad "DATABASE_URL is missing"
+else
+    case "$DB_URL" in
+        postgresql://*|postgres://*)
+            ok "DATABASE_URL is a PostgreSQL URL"
+            if [ -z "$DB_PW" ]; then
+                note "POSTGRES_PASSWORD is missing; cannot verify DATABASE_URL credentials"
+            elif [[ "$DB_URL" == *"$DB_PW"* ]]; then
+                ok "DATABASE_URL embeds the configured PostgreSQL password"
+            else
+                note "DATABASE_URL does not contain POSTGRES_PASSWORD verbatim (expected only if the password is URL-encoded; otherwise the API cannot log in)"
+            fi
+            ;;
+        *)
+            bad "DATABASE_URL must start with postgresql:// or postgres://"
+            ;;
+    esac
+fi
+
+echo
+echo "Public URL"
+DOMAIN="$(get LADDR_DOMAIN)"
+CORS="$(get API_CORS_ORIGINS)"
+if [ -z "$CORS" ]; then
+    note "API_CORS_ORIGINS is unset (same-origin dashboard still works; set it if a separate origin calls the API)"
+elif [ -n "$DOMAIN" ] && [[ "$CORS" == *"$DOMAIN"* ]]; then
+    ok "API_CORS_ORIGINS includes LADDR_DOMAIN"
+else
+    note "API_CORS_ORIGINS does not include LADDR_DOMAIN (fine for the same-origin dashboard)"
+fi
 
 echo
 echo "Weak defaults"

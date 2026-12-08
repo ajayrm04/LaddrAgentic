@@ -24,6 +24,7 @@ ASSUME_YES="${2:-}"
 COMPOSE_ENV_ARGS=()
 if [ -n "${ENV_FILE:-}" ]; then
     COMPOSE_ENV_ARGS+=(--env-file "$ENV_FILE")
+    export ENV_FILE
 fi
 
 log() { printf '%s [restore] %s\n' "$(date -u +%FT%TZ)" "$*"; }

@@ -25,11 +25,17 @@ x-api-build: &api-build
 x-worker-defaults: &worker-defaults
   <<: *api-image
   restart: unless-stopped
+  # Workers do not run the HTTP API, so the image's API healthcheck would
+  # always fail and report them as unhealthy.
+  healthcheck:
+    disable: true
   env_file: ${ENV_FILE:-.env}
   depends_on:
     redis:
       condition: service_healthy
     postgres:
+      condition: service_healthy
+    minio:
       condition: service_healthy
   networks:
     - backend
@@ -128,6 +134,8 @@ services:
     environment:
       AGENT_NAME: coordinator
       PYTHONPATH: /app/lib/laddr/src:/app
+    deploy:
+      replicas: ${COORDINATOR_SCALE:-1}
     mem_limit: 1g
     cpus: 1.0
 
@@ -137,6 +145,8 @@ services:
     environment:
       AGENT_NAME: researcher
       PYTHONPATH: /app/lib/laddr/src:/app
+    deploy:
+      replicas: ${RESEARCHER_SCALE:-1}
     mem_limit: 1g
     cpus: 1.0
 
@@ -146,6 +156,8 @@ services:
     environment:
       AGENT_NAME: analyst
       PYTHONPATH: /app/lib/laddr/src:/app
+    deploy:
+      replicas: ${ANALYST_SCALE:-1}
     mem_limit: 1g
     cpus: 1.0
 
@@ -155,6 +167,8 @@ services:
     environment:
       AGENT_NAME: summarizer
       PYTHONPATH: /app/lib/laddr/src:/app
+    deploy:
+      replicas: ${SUMMARIZER_SCALE:-1}
     mem_limit: 1g
     cpus: 1.0
 

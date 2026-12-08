@@ -17,6 +17,7 @@ import hmac
 import importlib
 import json
 import logging
+import os
 import secrets
 import time
 import uuid
@@ -283,8 +284,12 @@ async def lifespan(app: FastAPI):
     _db_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="db")
 
     logger.info("Laddr API server started")
-    logger.info(f"Database: {config.database_url}")
-    logger.info(f"Queue: {config.queue_backend}")
+    # Never log the database URL: it embeds the password in production.
+    logger.info(
+        "Database backend: %s",
+        "PostgreSQL" if "postgres" in (config.database_url or "") else "SQLite",
+    )
+    logger.info("Queue backend: %s", config.queue_backend)
 
     yield
 
@@ -3160,4 +3165,11 @@ async def cancel_prompt(prompt_id: str, _: None = require_api_key):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+
+    # Defaults match the container contract; operators can override both via
+    # the environment (docker-compose sets API_HOST/API_PORT in .env).
+    uvicorn.run(
+        app,
+        host=os.getenv("API_HOST", "0.0.0.0"),
+        port=int(os.getenv("API_PORT", "8000")),
+    )
