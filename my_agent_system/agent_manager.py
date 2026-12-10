@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import keyword
 import os
@@ -20,10 +21,31 @@ import yaml
 PROJECT_ROOT = Path(__file__).resolve().parent
 REPO_ROOT = PROJECT_ROOT.parent
 LADDR_SOURCE = REPO_ROOT / "lib" / "laddr" / "src"
-PORT = 8765
+
+# The helper defaults to the development stack. Set
+# AGENT_MANAGER_COMPOSE_FILE=docker-compose.prod.yml on a deployed host so the
+# dashboard manages the production services instead.
+DEFAULT_COMPOSE_FILE = "docker-compose.yml"
+COMPOSE_FILE = Path(
+    os.environ.get("AGENT_MANAGER_COMPOSE_FILE", DEFAULT_COMPOSE_FILE)
+)
+ENV_FILE = Path(os.environ.get("AGENT_MANAGER_ENV_FILE", ".env"))
+
+HOST = os.environ.get("AGENT_MANAGER_HOST", "127.0.0.1")
+PORT = int(os.environ.get("AGENT_MANAGER_PORT", "8765"))
+# When set, every request must carry this token. The dashboard injects it
+# server-side after validating the user's session, so the manager can be
+# reached by nginx without being exposed to the internet.
+MANAGER_TOKEN = os.environ.get("AGENT_MANAGER_TOKEN", "")
+
 MAX_REQUEST_BYTES = 16 * 1024
 ALLOWED_ORIGINS = {"http://localhost:5173", "http://127.0.0.1:5173"}
-ALLOWED_HOSTS = {"localhost:8765", "127.0.0.1:8765"}
+ALLOWED_HOSTS = {
+    "localhost:8765",
+    "127.0.0.1:8765",
+    f"localhost:{PORT}",
+    f"127.0.0.1:{PORT}",
+}
 AGENT_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,49}\Z")
 operation_lock = threading.Lock()
 
@@ -130,6 +152,26 @@ def _command_output(result: subprocess.CompletedProcess[str]) -> str:
     return output[-8000:]
 
 
+def _project_path(project_root: Path, path: Path) -> Path:
+    return path if path.is_absolute() else project_root / path
+
+
+def _compose_command(*args: str, project_root: Path = PROJECT_ROOT) -> list[str]:
+    """Build a compose command for the configured stack.
+
+    The default development stack keeps the historical command shape so local
+    usage (and existing tests) are unchanged. Production adds an explicit
+    compose file and env file.
+    """
+    command = ["docker", "compose"]
+    if COMPOSE_FILE.name != DEFAULT_COMPOSE_FILE:
+        command.extend(["-f", str(_project_path(project_root, COMPOSE_FILE))])
+    if ENV_FILE.name != ".env":
+        command.extend(["--env-file", str(_project_path(project_root, ENV_FILE))])
+    command.extend(args)
+    return command
+
+
 def _delete_agent_registry_entry(project_root: Path, agent_name: str) -> bool:
     script = (
         "import os, sys\n"
@@ -146,9 +188,7 @@ def _delete_agent_registry_entry(project_root: Path, agent_name: str) -> bool:
         "    print(result.rowcount)\n"
     )
     result = _run_command(
-        [
-            "docker",
-            "compose",
+        _compose_command(
             "exec",
             "-T",
             "api",
@@ -156,7 +196,8 @@ def _delete_agent_registry_entry(project_root: Path, agent_name: str) -> bool:
             "-c",
             script,
             agent_name,
-        ],
+            project_root=project_root,
+        ),
         cwd=project_root,
         timeout=60,
     )
@@ -256,9 +297,82 @@ def _without_yaml_mapping_entries(source: str, path: tuple[str, ...], keys: set[
     return "".join(line for index, line in enumerate(lines) if index not in lines_to_remove)
 
 
-def restart_stack(project_root: Path = PROJECT_ROOT) -> str:
+def _insert_prod_worker_service(compose_path: Path, agent_name: str) -> None:
+    """Append a production-style worker service to the Compose file.
+
+    Production workers share the baked ``laddr-api:prod`` image and the
+    ``x-worker-defaults`` anchor, so the generated service only needs the
+    command, agent name, scaling and resource settings.
+    """
+    source = _read_text_preserving_newlines(compose_path)
+    try:
+        compose_data = yaml.safe_load(source)
+    except yaml.YAMLError as error:
+        raise ManagerError(
+            500, f"Could not read {compose_path.name}: {error}"
+        ) from error
+
+    services = compose_data.get("services") if isinstance(compose_data, dict) else None
+    if not isinstance(services, dict):
+        raise ManagerError(500, f"{compose_path.name} must contain a services mapping.")
+
+    service_name = f"{agent_name}_worker"
+    if service_name in services:
+        return
+
+    env_name = agent_name.upper()
+    block = (
+        f"\n  {service_name}:\n"
+        f"    <<: *worker-defaults\n"
+        f"    command: python -m agents.{agent_name}\n"
+        f"    environment:\n"
+        f"      AGENT_NAME: {agent_name}\n"
+        f"      PYTHONPATH: /app/lib/laddr/src:/app\n"
+        f"    deploy:\n"
+        f"      replicas: ${{{env_name}_SCALE:-1}}\n"
+        f"    mem_limit: 1g\n"
+        f"    cpus: 1.0\n"
+    )
+
+    lines = source.splitlines(keepends=True)
+    insert_at = next(
+        (index for index, line in enumerate(lines) if line.startswith("networks:")),
+        None,
+    )
+    if insert_at is None:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.append(block)
+    else:
+        if insert_at > 0 and lines[insert_at - 1].strip():
+            block = "\n" + block
+        lines.insert(insert_at, block)
+
+    _write_text_preserving_newlines(compose_path, "".join(lines))
+
+
+def _add_worker_service(project_root: Path, agent_name: str) -> None:
+    compose_path = _project_path(project_root, COMPOSE_FILE)
+    if "prod" in compose_path.name.lower():
+        _insert_prod_worker_service(compose_path, agent_name)
+        return
+
+    from laddr.cli.utils.docker import add_worker_to_compose
+
+    add_worker_to_compose(project_root, agent_name)
+
+
+def _is_prod_stack() -> bool:
+    return "prod" in COMPOSE_FILE.name.lower()
+
+
+def restart_stack(project_root: Path = PROJECT_ROOT, *, build: bool = True) -> str:
+    args = ["up"]
+    if build:
+        args.append("--build")
+    args.extend(["-d", "--remove-orphans"])
     result = _run_command(
-        ["docker", "compose", "up", "--build", "-d", "--remove-orphans"],
+        _compose_command(*args, project_root=project_root),
         cwd=project_root,
         timeout=1200,
     )
@@ -271,21 +385,64 @@ def restart_stack(project_root: Path = PROJECT_ROOT) -> str:
     return _command_output(result)
 
 
+def _build_and_start_worker(project_root: Path, agent_name: str) -> str:
+    """Rebuild the shared API image and start only the new worker.
+
+    Recreating the whole stack from inside a request that the dashboard's nginx
+    is proxying would kill that request. Building the shared image and starting
+    only the new service keeps the dashboard (and existing workers) online.
+    """
+    build = _run_command(
+        _compose_command("build", "api", project_root=project_root),
+        cwd=project_root,
+        timeout=1800,
+    )
+    if build.returncode:
+        detail = "Docker Compose could not build the API image."
+        output = _command_output(build)
+        if output:
+            detail = f"{detail}\n\n{output}"
+        raise ManagerError(500, detail)
+
+    worker_service = f"{agent_name}_worker"
+    up = _run_command(
+        _compose_command(
+            "up", "-d", "--no-deps", worker_service, project_root=project_root
+        ),
+        cwd=project_root,
+        timeout=600,
+    )
+    if up.returncode:
+        detail = f"Docker Compose could not start '{worker_service}'."
+        output = _command_output(up)
+        if output:
+            detail = f"{detail}\n\n{output}"
+        raise ManagerError(500, detail)
+
+    up_output = _command_output(up)
+    return _command_output(build) + (f"\n{up_output}" if up_output else "")
+
+
 def create_agent(payload: object, project_root: Path = PROJECT_ROOT) -> dict[str, str]:
     agent = validate_agent_payload(payload)
     agent_file = project_root / "agents" / f"{agent['name']}.py"
     if agent_file.exists():
         raise ManagerError(409, f"Agent '{agent['name']}' already exists.")
 
-    if not (project_root / "laddr.yml").is_file() or not (
-        project_root / "docker-compose.yml"
+    if not (project_root / "laddr.yml").is_file() or not _project_path(
+        project_root, COMPOSE_FILE
     ).is_file():
-        raise ManagerError(500, "The project is missing laddr.yml or docker-compose.yml.")
+        raise ManagerError(
+            500, f"The project is missing laddr.yml or {COMPOSE_FILE.name}."
+        )
     if not LADDR_SOURCE.is_dir():
         raise ManagerError(500, f"Laddr CLI source was not found at {LADDR_SOURCE}.")
 
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
+    # Register the worker ourselves so the target Compose file (development or
+    # production) is honoured instead of always writing docker-compose.yml.
+    env["LADDR_SKIP_COMPOSE_UPDATE"] = "1"
     existing_pythonpath = env.get("PYTHONPATH")
     env["PYTHONPATH"] = str(LADDR_SOURCE) + (
         os.pathsep + existing_pythonpath if existing_pythonpath else ""
@@ -310,7 +467,27 @@ def create_agent(payload: object, project_root: Path = PROJECT_ROOT) -> dict[str
         raise ManagerError(500, detail)
 
     try:
-        compose_output = restart_stack(project_root)
+        _add_worker_service(project_root, agent["name"])
+    except ManagerError as error:
+        raise ManagerError(
+            error.status_code,
+            f"Agent '{agent['name']}' was created, but its worker service could "
+            f"not be registered. {error}",
+            agent_created=True,
+        ) from error
+    except Exception as error:  # pragma: no cover - defensive
+        raise ManagerError(
+            500,
+            f"Agent '{agent['name']}' was created, but its worker service could "
+            f"not be registered: {error}",
+            agent_created=True,
+        ) from error
+
+    try:
+        if _is_prod_stack():
+            compose_output = _build_and_start_worker(project_root, agent["name"])
+        else:
+            compose_output = restart_stack(project_root)
     except ManagerError as error:
         raise ManagerError(
             error.status_code,
@@ -356,14 +533,16 @@ def delete_agent(payload: object, project_root: Path = PROJECT_ROOT) -> dict[str
     retry = payload.get("retry", False)
     if not isinstance(retry, bool):
         raise ManagerError(400, "The retry field must be a boolean.")
-    if not (project_root / "laddr.yml").is_file() or not (
-        project_root / "docker-compose.yml"
+    if not (project_root / "laddr.yml").is_file() or not _project_path(
+        project_root, COMPOSE_FILE
     ).is_file():
-        raise ManagerError(500, "The project is missing laddr.yml or docker-compose.yml.")
+        raise ManagerError(
+            500, f"The project is missing laddr.yml or {COMPOSE_FILE.name}."
+        )
 
     try:
         laddr_path = project_root / "laddr.yml"
-        compose_path = project_root / "docker-compose.yml"
+        compose_path = _project_path(project_root, COMPOSE_FILE)
         laddr_text = _read_text_preserving_newlines(laddr_path)
         compose_text = _read_text_preserving_newlines(compose_path)
         laddr_data = yaml.safe_load(laddr_text)
@@ -429,7 +608,7 @@ def delete_agent(payload: object, project_root: Path = PROJECT_ROOT) -> dict[str
 
     for service_name in services_to_remove:
         result = _run_command(
-            ["docker", "compose", "stop", service_name],
+            _compose_command("stop", service_name, project_root=project_root),
             cwd=project_root,
             timeout=90,
         )
@@ -495,7 +674,7 @@ def delete_agent(payload: object, project_root: Path = PROJECT_ROOT) -> dict[str
         ) from error
 
     try:
-        compose_output = restart_stack(project_root)
+        compose_output = restart_stack(project_root, build=not _is_prod_stack())
     except ManagerError as error:
         raise ManagerError(
             error.status_code,
@@ -535,22 +714,39 @@ class AgentManagerHandler(BaseHTTPRequestHandler):
     def _origin_is_allowed(self) -> bool:
         return self.headers.get("Origin") in ALLOWED_ORIGINS
 
+    def _token_is_valid(self) -> bool:
+        if not MANAGER_TOKEN:
+            return False
+        supplied = self.headers.get("X-Agent-Manager-Token", "")
+        return hmac.compare_digest(supplied, MANAGER_TOKEN)
+
+    def _request_is_allowed(self) -> bool:
+        # A valid shared token means the request came through the dashboard's
+        # authenticated proxy. Otherwise fall back to the local-only checks
+        # used during development.
+        if MANAGER_TOKEN:
+            return self._token_is_valid()
+        return self._host_is_local() and self._origin_is_allowed()
+
     def do_OPTIONS(self) -> None:
-        if not self._host_is_local() or not self._origin_is_allowed():
+        if not self._request_is_allowed():
             self._send_json(403, {"detail": "Request origin is not allowed."})
             return
+        origin = self.headers.get("Origin")
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+        if origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Agent-Manager-Token")
         self.send_header("Access-Control-Max-Age", "600")
-        self.send_header("Vary", "Origin")
+        if origin:
+            self.send_header("Vary", "Origin")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
     def do_GET(self) -> None:
-        if not self._host_is_local():
-            self._send_json(403, {"detail": "Requests must use localhost."})
+        if not self._request_is_allowed():
+            self._send_json(403, {"detail": "Request is not authorized."})
             return
         if urlsplit(self.path).path != "/health":
             self._send_json(404, {"detail": "Not found."})
@@ -558,7 +754,7 @@ class AgentManagerHandler(BaseHTTPRequestHandler):
         self._send_json(200, {"ok": True})
 
     def do_POST(self) -> None:
-        if not self._host_is_local() or not self._origin_is_allowed():
+        if not self._request_is_allowed():
             self._send_json(403, {"detail": "Request origin is not allowed."})
             return
 
@@ -620,16 +816,24 @@ class AgentManagerHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    required_files = ("laddr.yml", "docker-compose.yml", "Dockerfile")
+    required_files = ("laddr.yml", str(COMPOSE_FILE))
     missing = [name for name in required_files if not (PROJECT_ROOT / name).is_file()]
     if missing:
         raise SystemExit(f"Run this helper from a Laddr project; missing: {', '.join(missing)}")
     if not LADDR_SOURCE.is_dir():
         raise SystemExit(f"Laddr source was not found at {LADDR_SOURCE}")
+    if HOST not in {"127.0.0.1", "localhost"} and not MANAGER_TOKEN:
+        raise SystemExit(
+            "Refusing to bind the Agent Manager to a non-loopback address "
+            "without AGENT_MANAGER_TOKEN. Set the token or bind 127.0.0.1."
+        )
 
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), AgentManagerHandler)
-    print(f"Laddr Agent Manager listening at http://127.0.0.1:{PORT}")
+    server = ThreadingHTTPServer((HOST, PORT), AgentManagerHandler)
+    print(f"Laddr Agent Manager listening at http://{HOST}:{PORT}")
     print(f"Project: {PROJECT_ROOT}")
+    print(f"Compose file: {COMPOSE_FILE}")
+    if MANAGER_TOKEN:
+        print("Token authentication: enabled")
     print("Press Ctrl+C to stop.")
     try:
         server.serve_forever()

@@ -15,7 +15,11 @@ export interface DeleteAgentRequest {
   retry?: boolean;
 }
 
-const AGENT_MANAGER_URL = 'http://127.0.0.1:8765';
+// Same-origin by default: Vite proxies this to the local manager in
+// development, and the dashboard nginx proxies it to the host manager in
+// production. Set VITE_AGENT_MANAGER_URL to override with an absolute URL.
+const AGENT_MANAGER_URL =
+  import.meta.env.VITE_AGENT_MANAGER_URL?.replace(/\/$/, '') || '/agent-manager';
 
 export const waitForAgentRegistration = async (agentName: string): Promise<void> => {
   const deadline = Date.now() + 120_000;

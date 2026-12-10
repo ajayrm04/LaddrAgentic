@@ -84,6 +84,8 @@ services:
     ports:
     - 5173:5173
     env_file: .env
+    extra_hosts:
+    - host.docker.internal:host-gateway
     depends_on:
     - api
   coordinator_worker:

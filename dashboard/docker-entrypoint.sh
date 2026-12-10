@@ -12,12 +12,17 @@ TARGET=/etc/nginx/conf.d/default.conf
 
 if [ -f "$TEMPLATE" ]; then
     : "${LADDR_API_KEY:=}"
-    export LADDR_API_KEY
-    # Only substitute our variable; leave nginx's $variables intact.
-    envsubst '${LADDR_API_KEY}' < "$TEMPLATE" > "$TARGET"
+    : "${AGENT_MANAGER_TOKEN:=}"
+    export LADDR_API_KEY AGENT_MANAGER_TOKEN
+    # Only substitute our variables; leave nginx's $variables intact.
+    envsubst '${LADDR_API_KEY} ${AGENT_MANAGER_TOKEN}' < "$TEMPLATE" > "$TARGET"
 
     if [ -z "$LADDR_API_KEY" ]; then
         echo "[entrypoint] WARNING: LADDR_API_KEY is empty; API calls will be rejected if the API requires a key." >&2
+    fi
+
+    if [ -z "$AGENT_MANAGER_TOKEN" ]; then
+        echo "[entrypoint] NOTE: AGENT_MANAGER_TOKEN is empty; the Agent Manager will only accept local-origin requests." >&2
     fi
 fi
 

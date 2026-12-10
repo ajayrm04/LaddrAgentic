@@ -372,6 +372,36 @@ unauthenticated API calls return `401`.
 Recommended external alerts: disk > 80 %, VM unreachable, `/api/health` not
 `200`, Caddy certificate expiry.
 
+### E.6 Managing agents from the dashboard
+
+The hosted dashboard's **Agents** page can add and delete agents. This uses a
+small host-side helper, `agent_manager.py`, which runs outside the Docker
+stack and operates on the production Compose file:
+
+```bash
+cd /opt/laddr/my_agent_system
+sudo ./deploy/install-agent-manager.sh
+```
+
+The installer creates a virtualenv outside the checkout
+(`/opt/laddr-manager/venv`), generates a shared `AGENT_MANAGER_TOKEN`, stores
+the systemd environment in `/etc/laddr/agent-manager.env`, and enables
+`laddr-agent-manager`. The dashboard reaches it through the authenticated
+`/agent-manager/` nginx route. Port 8765 is not exposed publicly, and every
+request must carry the token nginx injects after validating the session.
+
+```bash
+systemctl status laddr-agent-manager --no-pager
+sudo systemctl restart laddr-agent-manager   # after pulling agent_manager.py
+```
+
+Adding agents rebuilds the shared API image and starts only the new worker, so
+the dashboard is not interrupted. Adding or deleting an agent rewrites
+`laddr.yml`, `docker-compose.prod.yml`, and a file under `agents/`, which makes
+the git checkout dirty. Commit or stash those changes before
+`./deploy/update.sh` (it refuses a dirty tree), or deploy the current checkout
+with `SKIP_PULL=1 ./deploy/update.sh`.
+
 ---
 
 ## F. Updates and rollback
@@ -424,6 +454,7 @@ If data was migrated incompatibly, restore the pre-update dump with
 | Secret storage | `.env` mode 600, never committed; preflight rejects placeholders |
 | Logging | DB URLs/passwords are redacted; backup dumps run over the local socket |
 | Docker socket | API talks to `tecnativa/docker-socket-proxy` (read-only, containers + logs only) |
+| Agent Manager | Host-side systemd service; reachable only through the authenticated nginx route with a server-injected token |
 | Rate limits | `POST /api/jobs`, `/api/prompts`, `/api/agents/{name}/batch`, `/api/batches/{id}/add-tasks` are limited per client IP (`429` + `Retry-After`) |
 | Transport | TLS terminated by Caddy; HTTP redirects to HTTPS |
 | Sessions | HMAC-signed, HttpOnly, SameSite=Lax, Secure=auto; 7-day default TTL |

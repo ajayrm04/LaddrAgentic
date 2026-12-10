@@ -99,6 +99,15 @@ refreshing. Deleting an agent keeps its existing runs, traces, and history.
 Docker Desktop and the Python environment used to run the helper must be
 available.
 
+On a deployed host, install the helper as a systemd service instead so the
+hosted dashboard can reach it through the authenticated `/agent-manager/`
+nginx route:
+
+```bash
+cd /opt/laddr/my_agent_system
+sudo ./deploy/install-agent-manager.sh
+```
+
 ## Project Structure
 
 ```

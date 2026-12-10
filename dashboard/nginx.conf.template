@@ -113,6 +113,35 @@ server {
         proxy_buffering off;
     }
 
+    # ------------------------------------------------------------------ #
+    # Host-side Agent Manager (add/delete agents, rebuild the stack).
+    # Requires a dashboard session and injects a server-side token, so the
+    # manager is never reachable directly from the internet.
+    # ------------------------------------------------------------------ #
+    location ^~ /agent-manager/ {
+        auth_request /_laddr_auth;
+        error_page 401 = @laddr_unauthorized;
+
+        # /agent-manager/agents -> /agents
+        rewrite ^/agent-manager/(.*)$ /$1 break;
+
+        proxy_pass http://host.docker.internal:8765;
+        proxy_http_version 1.1;
+        proxy_set_header Host 127.0.0.1:8765;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $laddr_forwarded_proto;
+        # Always overwrite any client-supplied value.
+        proxy_set_header X-Agent-Manager-Token "${AGENT_MANAGER_TOKEN}";
+        proxy_set_header Authorization "";
+
+        # Agent add/delete rebuilds images and can take several minutes.
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 1800s;
+        proxy_read_timeout 1800s;
+        proxy_buffering off;
+    }
+
     # Internal session validation used by auth_request.
     location = /_laddr_auth {
         internal;

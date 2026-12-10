@@ -16,6 +16,11 @@ import yaml
 
 class AgentManagerTests(unittest.TestCase):
     def setUp(self):
+        # Keep tests independent of a deployed host's AGENT_MANAGER_TOKEN.
+        token_patch = patch.object(agent_manager, "MANAGER_TOKEN", "")
+        token_patch.start()
+        self.addCleanup(token_patch.stop)
+
         self.temp_dir = tempfile.TemporaryDirectory()
         self.project = Path(self.temp_dir.name)
         (self.project / "agents").mkdir()
@@ -69,6 +74,59 @@ class AgentManagerTests(unittest.TestCase):
             ["docker", "compose", "up", "--build", "-d", "--remove-orphans"],
         )
         self.assertEqual(result["name"], "research_helper")
+
+    def test_prod_create_builds_api_and_starts_only_new_worker(self):
+        compose_path = self.project / "docker-compose.prod.yml"
+        compose_path.write_text(
+            "x-worker-defaults: &worker-defaults\n"
+            "  image: laddr-api:prod\n"
+            "services:\n"
+            "  api:\n"
+            "    <<: *worker-defaults\n"
+            "networks:\n"
+            "  backend:\n",
+            encoding="utf-8",
+        )
+        completed = CompletedProcess([], 0, "ok", "")
+        with (
+            patch.object(
+                agent_manager, "COMPOSE_FILE", Path("docker-compose.prod.yml")
+            ),
+            patch.object(
+                agent_manager, "_run_command", return_value=completed
+            ) as run_command,
+        ):
+            result = agent_manager.create_agent(self.payload, self.project)
+
+        self.assertEqual(result["name"], "research_helper")
+        # The first call is the CLI; then build the shared image and start only
+        # the new worker so the dashboard proxy stays online.
+        self.assertEqual(
+            run_command.call_args_list[1].args[0],
+            [
+                "docker",
+                "compose",
+                "-f",
+                str(compose_path),
+                "build",
+                "api",
+            ],
+        )
+        self.assertEqual(
+            run_command.call_args_list[2].args[0],
+            [
+                "docker",
+                "compose",
+                "-f",
+                str(compose_path),
+                "up",
+                "-d",
+                "--no-deps",
+                "research_helper_worker",
+            ],
+        )
+        data = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+        self.assertIn("research_helper_worker", data["services"])
 
     def test_create_runs_cli_successfully_with_utf8_windows_output(self):
         with patch.object(agent_manager, "restart_stack", return_value="stack updated"):
@@ -284,6 +342,76 @@ class AgentManagerTests(unittest.TestCase):
             cwd=self.project,
             timeout=90,
         )
+
+    def test_compose_command_uses_configured_prod_file(self):
+        self.assertEqual(
+            agent_manager._compose_command("up", "-d", project_root=self.project),
+            ["docker", "compose", "up", "-d"],
+        )
+
+        with patch.object(
+            agent_manager, "COMPOSE_FILE", Path("docker-compose.prod.yml")
+        ):
+            self.assertEqual(
+                agent_manager._compose_command("up", "-d", project_root=self.project),
+                [
+                    "docker",
+                    "compose",
+                    "-f",
+                    str(self.project / "docker-compose.prod.yml"),
+                    "up",
+                    "-d",
+                ],
+            )
+
+    def test_prod_worker_service_is_inserted_before_networks(self):
+        compose_path = self.project / "docker-compose.prod.yml"
+        compose_path.write_text(
+            "x-worker-defaults: &worker-defaults\n"
+            "  image: laddr-api:prod\n"
+            "services:\n"
+            "  api:\n"
+            "    <<: *worker-defaults\n"
+            "    command: python -m laddr.api.main\n"
+            "networks:\n"
+            "  backend:\n",
+            encoding="utf-8",
+        )
+
+        agent_manager._insert_prod_worker_service(compose_path, "research_helper")
+
+        text = compose_path.read_text(encoding="utf-8")
+        self.assertLess(text.index("research_helper_worker:"), text.index("networks:"))
+        data = yaml.safe_load(text)
+        worker = data["services"]["research_helper_worker"]
+        self.assertEqual(worker["command"], "python -m agents.research_helper")
+        self.assertEqual(worker["environment"]["AGENT_NAME"], "research_helper")
+        self.assertEqual(worker["image"], "laddr-api:prod")
+        self.assertEqual(worker["deploy"]["replicas"], "${RESEARCH_HELPER_SCALE:-1}")
+
+    def test_token_authentication_required_when_configured(self):
+        with patch.object(agent_manager, "MANAGER_TOKEN", "s3cret"):
+            server = ThreadingHTTPServer(
+                ("127.0.0.1", 0), agent_manager.AgentManagerHandler
+            )
+            port = server.server_address[1]
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with self.assertRaises(HTTPError) as raised:
+                    urlopen(f"http://127.0.0.1:{port}/health", timeout=5)
+                self.assertEqual(raised.exception.code, 403)
+
+                request = Request(
+                    f"http://127.0.0.1:{port}/health",
+                    headers={"X-Agent-Manager-Token": "s3cret"},
+                )
+                with urlopen(request, timeout=5) as response:
+                    self.assertEqual(response.status, 200)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
 
     def test_http_endpoint_rejects_invalid_agent_names(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), agent_manager.AgentManagerHandler)

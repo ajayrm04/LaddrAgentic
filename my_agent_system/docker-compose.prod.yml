@@ -182,6 +182,12 @@ services:
       # Injected into nginx config at container start; never shipped to the
       # browser and never part of the JS bundle.
       LADDR_API_KEY: ${LADDR_API_KEY:?LADDR_API_KEY must be set}
+      # Shared secret between nginx and the host-side Agent Manager. Optional:
+      # when empty the manager falls back to localhost-origin checks only.
+      AGENT_MANAGER_TOKEN: ${AGENT_MANAGER_TOKEN:-}
+    # The Agent Manager runs on the VM host, not in a container.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       api:
         condition: service_started
