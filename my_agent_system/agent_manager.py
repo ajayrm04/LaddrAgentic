@@ -294,7 +294,22 @@ def _without_yaml_mapping_entries(source: str, path: tuple[str, ...], keys: set[
             for index in range(start_line, end_line)
             if lines[index].strip() and not lines[index].lstrip().startswith("#")
         )
-    return "".join(line for index, line in enumerate(lines) if index not in lines_to_remove)
+    remaining = [line for index, line in enumerate(lines) if index not in lines_to_remove]
+
+    # Removing a service leaves the blank separator lines around it behind.
+    # Collapse runs of blank lines so repeated add/delete does not accumulate
+    # whitespace-only changes in the Compose file.
+    normalized: list[str] = []
+    blank_lines = 0
+    for line in remaining:
+        if line.strip():
+            blank_lines = 0
+            normalized.append(line)
+            continue
+        blank_lines += 1
+        if blank_lines == 1:
+            normalized.append(line)
+    return "".join(normalized)
 
 
 def _insert_prod_worker_service(compose_path: Path, agent_name: str) -> None:

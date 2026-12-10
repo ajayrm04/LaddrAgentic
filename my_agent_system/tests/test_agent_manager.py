@@ -389,6 +389,30 @@ class AgentManagerTests(unittest.TestCase):
         self.assertEqual(worker["image"], "laddr-api:prod")
         self.assertEqual(worker["deploy"]["replicas"], "${RESEARCH_HELPER_SCALE:-1}")
 
+    def test_removing_worker_service_restores_compose_text(self):
+        compose_path = self.project / "docker-compose.prod.yml"
+        original = (
+            "x-worker-defaults: &worker-defaults\n"
+            "  image: laddr-api:prod\n"
+            "services:\n"
+            "  api:\n"
+            "    <<: *worker-defaults\n"
+            "    command: python -m laddr.api.main\n"
+            "\n"
+            "networks:\n"
+            "  backend:\n"
+        )
+        compose_path.write_text(original, encoding="utf-8")
+
+        agent_manager._insert_prod_worker_service(compose_path, "research_helper")
+        inserted = compose_path.read_text(encoding="utf-8")
+        self.assertIn("research_helper_worker:", inserted)
+
+        restored = agent_manager._without_yaml_mapping_entries(
+            inserted, ("services",), {"research_helper_worker"}
+        )
+        self.assertEqual(restored, original)
+
     def test_token_authentication_required_when_configured(self):
         with patch.object(agent_manager, "MANAGER_TOKEN", "s3cret"):
             server = ThreadingHTTPServer(
