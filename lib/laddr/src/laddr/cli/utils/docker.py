@@ -323,16 +323,40 @@ def add_worker_to_compose(project_path: Path, agent_name: str) -> None:
     if worker_service_name in services or agent_name in services:
         return
 
+    # Mirror the shared environment and volumes of an existing worker so a
+    # generated service stays consistent with the project's worker wiring
+    # (for example PYTHONPATH and local framework mounts). Without this, a new
+    # worker can silently import a different framework install than its
+    # siblings and crash before it ever registers with the API.
+    sibling_worker = next(
+        (
+            service
+            for name, service in services.items()
+            if name.endswith("_worker") and isinstance(service, dict)
+        ),
+        None,
+    )
+
+    environment = {"AGENT_NAME": agent_name}
+    volumes = [".:/app"]
+    if sibling_worker:
+        sibling_environment = sibling_worker.get("environment", {})
+        if isinstance(sibling_environment, dict):
+            for key, value in sibling_environment.items():
+                if key != "AGENT_NAME":
+                    environment[key] = value
+        for volume in sibling_worker.get("volumes", []) or []:
+            if volume not in volumes:
+                volumes.append(volume)
+
     # Add worker service
     worker_service = {
         "build": ".",
         "command": f"python -m agents.{agent_name}",
         "env_file": ".env",
-        "environment": {
-            "AGENT_NAME": agent_name,
-        },
+        "environment": environment,
         "depends_on": ["redis", "postgres"],
-        "volumes": [".:/app"],
+        "volumes": volumes,
         "deploy": {
             "replicas": f"${{{agent_name.upper()}_SCALE:-1}}",
             "restart_policy": {

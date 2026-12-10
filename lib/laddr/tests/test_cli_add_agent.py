@@ -108,6 +108,47 @@ class AddAgentCliTests(unittest.TestCase):
                 "backstory": backstory,
             })
 
+    def test_new_worker_mirrors_sibling_environment_and_volumes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = Path(temp_dir)
+            compose_path = project / "docker-compose.yml"
+            original = {
+                "services": {
+                    "researcher_worker": {
+                        "build": ".",
+                        "command": "python -m agents.researcher",
+                        "environment": {
+                            "AGENT_NAME": "researcher",
+                            "PYTHONPATH": "/app/lib/laddr/src:/app",
+                        },
+                        "volumes": [
+                            ".:/app",
+                            "../lib/laddr/src:/app/lib/laddr/src:ro",
+                        ],
+                    }
+                }
+            }
+            compose_path.write_text(yaml.safe_dump(original), encoding="utf-8")
+
+            add_worker_to_compose(project, "summarizer1")
+
+            updated = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+            new_worker = updated["services"]["summarizer1_worker"]
+            self.assertEqual(
+                new_worker["environment"],
+                {
+                    "AGENT_NAME": "summarizer1",
+                    "PYTHONPATH": "/app/lib/laddr/src:/app",
+                },
+            )
+            self.assertEqual(
+                new_worker["volumes"],
+                [".:/app", "../lib/laddr/src:/app/lib/laddr/src:ro"],
+            )
+            self.assertEqual(
+                new_worker["command"], "python -m agents.summarizer1"
+            )
+
     def test_existing_worker_service_is_not_added_twice(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             project = Path(temp_dir)

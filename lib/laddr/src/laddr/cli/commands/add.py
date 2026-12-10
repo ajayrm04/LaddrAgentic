@@ -6,6 +6,7 @@ Adds agents and tools to existing projects.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import click
@@ -202,8 +203,11 @@ def _create_agent_files(
     with open("laddr.yml", "w", encoding="utf-8") as f:
         yaml.dump(config_data, f, default_flow_style=False, sort_keys=False)
 
-    # Add worker service to docker-compose.yml
-    add_worker_to_compose(Path.cwd(), agent_name)
+    # Add worker service to docker-compose.yml. Callers that manage a
+    # different Compose file (for example the production stack) set
+    # LADDR_SKIP_COMPOSE_UPDATE=1 and register the service themselves.
+    if os.environ.get("LADDR_SKIP_COMPOSE_UPDATE") != "1":
+        add_worker_to_compose(Path.cwd(), agent_name)
 
     # Update project .env with canonical per-agent LLM settings if present
     # Do not overwrite existing values. Use canonical names: LLM_MODEL_<AGENT>, LLM_BACKEND_<AGENT>
