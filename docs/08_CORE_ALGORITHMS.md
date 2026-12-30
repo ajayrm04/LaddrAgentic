@@ -137,6 +137,13 @@ persists across agents.
 
 This "last best possible answer" policy tolerates partial failures.
 
+### Visual comparison
+
+![Sequential run versus blackboard run](../Assets/sequential_vs_blackboard.png)
+
+*Left — sequential chain: one agent runs at a time and hands its output to the next.
+Right — blackboard chain: all agents run concurrently and read/write one shared, job-scoped board.*
+
 ## 6. Tool validation and caching
 
 **Source:** `Agent.call_tool`, `core/tooling.py`.

@@ -1,0 +1,284 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1600" y2="900" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#060c17"/>
+      <stop offset="0.5" stop-color="#0a1324"/>
+      <stop offset="1" stop-color="#070e1c"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#101c33"/>
+      <stop offset="1" stop-color="#0b1628"/>
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#2dd4bf"/>
+    </linearGradient>
+    <linearGradient id="indigoGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#818cf8"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="amberGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#fb923c"/>
+    </linearGradient>
+    <pattern id="dots" width="34" height="34" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#1e3350"/>
+    </pattern>
+    <pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse">
+      <path d="M26 0H0V26" fill="none" stroke="#1e3a5f" stroke-opacity="0.45" stroke-width="1"/>
+    </pattern>
+    <filter id="glowCyan" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="8" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="glowAmber" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="7" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="softShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+    <marker id="arrowC" viewBox="0 0 12 12" refX="9" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <path d="M0,0 L12,6 L0,12 z" fill="#22d3ee"/>
+    </marker>
+    <marker id="arrowA" viewBox="0 0 12 12" refX="9" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <path d="M0,0 L12,6 L0,12 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="arrowMuted" viewBox="0 0 12 12" refX="9" refY="6" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0,0 L12,6 L0,12 z" fill="#334155"/>
+    </marker>
+
+    <symbol id="bot" viewBox="-50 -50 100 100">
+      <rect x="-30" y="-26" width="60" height="46" rx="15" fill="rgba(255,255,255,0.10)" stroke="rgba(255,255,255,0.72)" stroke-width="3.2"/>
+      <line x1="0" y1="-26" x2="0" y2="-41" stroke="rgba(255,255,255,0.7)" stroke-width="3.2" stroke-linecap="round"/>
+      <circle cx="0" cy="-45" r="5" fill="rgba(255,255,255,0.92)"/>
+      <circle cx="-12" cy="-5" r="6.2" fill="rgba(255,255,255,0.95)"/>
+      <circle cx="12" cy="-5" r="6.2" fill="rgba(255,255,255,0.95)"/>
+      <rect x="-14" y="9" width="28" height="5.5" rx="2.75" fill="rgba(255,255,255,0.72)"/>
+      <rect x="-42" y="-12" width="8" height="20" rx="4" fill="rgba(255,255,255,0.40)"/>
+      <rect x="34" y="-12" width="8" height="20" rx="4" fill="rgba(255,255,255,0.40)"/>
+    </symbol>
+
+    <symbol id="doc" viewBox="-22 -28 44 56">
+      <path d="M-16,-24 H7 L16,-15 V24 H-16 Z" fill="rgba(255,255,255,0.92)"/>
+      <path d="M7,-24 L7,-15 L16,-15 Z" fill="rgba(255,255,255,0.55)"/>
+      <line x1="-9" y1="-6" x2="9" y2="-6" stroke="#0b1322" stroke-width="2.4" stroke-linecap="round" opacity="0.75"/>
+      <line x1="-9" y1="2" x2="9" y2="2" stroke="#0b1322" stroke-width="2.4" stroke-linecap="round" opacity="0.55"/>
+      <line x1="-9" y1="10" x2="4" y2="10" stroke="#0b1322" stroke-width="2.4" stroke-linecap="round" opacity="0.55"/>
+    </symbol>
+
+    <symbol id="note" viewBox="-24 -22 48 44">
+      <rect x="-20" y="-18" width="40" height="36" rx="3" fill="currentColor"/>
+      <line x1="-12" y1="-7" x2="12" y2="-7" stroke="#0b1322" stroke-width="2.2" stroke-linecap="round" opacity="0.55"/>
+      <line x1="-12" y1="1" x2="12" y2="1" stroke="#0b1322" stroke-width="2.2" stroke-linecap="round" opacity="0.4"/>
+      <line x1="-12" y1="9" x2="4" y2="9" stroke="#0b1322" stroke-width="2.2" stroke-linecap="round" opacity="0.4"/>
+    </symbol>
+
+    <symbol id="clock" viewBox="-20 -20 40 40">
+      <circle cx="0" cy="0" r="15" fill="#0b1322" stroke="#3b4f70" stroke-width="2.5"/>
+      <path d="M0,-8 V0 L6,4" fill="none" stroke="#94a3b8" stroke-width="2.6" stroke-linecap="round"/>
+    </symbol>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <rect width="1600" height="900" fill="url(#dots)" opacity="0.55"/>
+
+  <!-- Left panel -->
+  <rect x="40" y="40" width="740" height="820" rx="30" fill="url(#panel)" stroke="#1d2e4a" stroke-width="2" filter="url(#softShadow)"/>
+  <rect x="40" y="40" width="740" height="820" rx="30" fill="none" stroke="rgba(34,211,238,0.18)" stroke-width="1.5"/>
+
+  <!-- Right panel -->
+  <rect x="820" y="40" width="740" height="820" rx="30" fill="url(#panel)" stroke="#2a2a1f" stroke-width="2" filter="url(#softShadow)"/>
+  <rect x="820" y="40" width="740" height="820" rx="30" fill="none" stroke="rgba(251,191,36,0.20)" stroke-width="1.5"/>
+
+  <!-- Divider + VS badge -->
+  <line x1="800" y1="80" x2="800" y2="820" stroke="#1e2e47" stroke-width="2" stroke-dasharray="4 10"/>
+  <circle cx="800" cy="450" r="34" fill="#0a1324" stroke="#2b3d5c" stroke-width="2"/>
+  <text x="800" y="457" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="800" fill="#94a3b8" letter-spacing="1">VS</text>
+
+  <!-- ================= LEFT: SEQUENTIAL RUN ================= -->
+
+  <!-- Header pill -->
+  <rect x="80" y="74" width="238" height="46" rx="23" fill="rgba(34,211,238,0.10)" stroke="rgba(34,211,238,0.45)" stroke-width="1.5"/>
+  <circle cx="106" cy="97" r="7" fill="#22d3ee"/>
+  <text x="124" y="104" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#e6f8ff">Sequential Run</text>
+  <text x="80" y="148" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#7f93ae">one at a time &#183; relay handoff</text>
+
+  <!-- Chain arrows -->
+  <line x1="256" y1="380" x2="338" y2="380" stroke="#22d3ee" stroke-width="4.5" stroke-linecap="round" marker-end="url(#arrowC)" opacity="0.9"/>
+  <line x1="476" y1="380" x2="558" y2="380" stroke="#334155" stroke-width="4.5" stroke-linecap="round" marker-end="url(#arrowMuted)" opacity="0.85"/>
+
+  <!-- Baton tokens on arrows -->
+  <g>
+    <circle cx="299" cy="380" r="22" fill="#0b1526" stroke="rgba(34,211,238,0.6)" stroke-width="2" filter="url(#glowCyan)"/>
+    <use href="#doc" x="-10" y="-14" width="20" height="28" transform="translate(299 380)"/>
+  </g>
+  <g opacity="0.55">
+    <circle cx="519" cy="380" r="22" fill="#0b1526" stroke="#334155" stroke-width="2"/>
+    <use href="#doc" x="-10" y="-14" width="20" height="28" transform="translate(519 380)"/>
+  </g>
+
+  <!-- Node 1 (active) -->
+  <g transform="translate(190 380)">
+    <circle r="88" fill="none" stroke="rgba(34,211,238,0.12)" stroke-width="2"/>
+    <circle r="76" fill="none" stroke="rgba(34,211,238,0.28)" stroke-width="2"/>
+    <circle r="62" fill="url(#cyanGrad)" stroke="#a5f3fc" stroke-width="2" filter="url(#glowCyan)"/>
+    <use href="#bot" x="-42" y="-42" width="84" height="84"/>
+    <circle cx="-48" cy="-48" r="15" fill="#08111f" stroke="#22d3ee" stroke-width="2.5"/>
+    <text x="-48" y="-43" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#e6f8ff">1</text>
+  </g>
+  <text x="190" y="478" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#e2ecf8">Researcher</text>
+
+  <!-- Node 2 (waiting) -->
+  <g transform="translate(410 380)" opacity="0.62">
+    <circle r="62" fill="#12203a" stroke="#31435f" stroke-width="2"/>
+    <use href="#bot" x="-42" y="-42" width="84" height="84" opacity="0.6"/>
+    <circle cx="-48" cy="-48" r="15" fill="#08111f" stroke="#334155" stroke-width="2.5"/>
+    <text x="-48" y="-43" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#94a3b8">2</text>
+    <use href="#clock" x="34" y="34" width="28" height="28"/>
+  </g>
+  <text x="410" y="478" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" fill="#7f93ae">Analyst</text>
+
+  <!-- Node 3 (waiting) -->
+  <g transform="translate(630 380)" opacity="0.62">
+    <circle r="62" fill="#12203a" stroke="#31435f" stroke-width="2"/>
+    <use href="#bot" x="-42" y="-42" width="84" height="84" opacity="0.6"/>
+    <circle cx="-48" cy="-48" r="15" fill="#08111f" stroke="#334155" stroke-width="2.5"/>
+    <text x="-48" y="-43" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#94a3b8">3</text>
+    <use href="#clock" x="34" y="34" width="28" height="28"/>
+  </g>
+  <text x="630" y="478" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" fill="#7f93ae">Summarizer</text>
+
+  <!-- Sequential step track -->
+  <g transform="translate(0 615)">
+    <line x1="120" y1="40" x2="700" y2="40" stroke="#1c2c45" stroke-width="3" stroke-linecap="round"/>
+    <!-- active segment -->
+    <line x1="120" y1="40" x2="230" y2="40" stroke="#22d3ee" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="120" cy="40" r="9" fill="#22d3ee" filter="url(#glowCyan)"/>
+    <circle cx="230" cy="40" r="9" fill="#0b1526" stroke="#22d3ee" stroke-width="3"/>
+    <circle cx="410" cy="40" r="9" fill="#0b1526" stroke="#3b4f70" stroke-width="3"/>
+    <circle cx="630" cy="40" r="9" fill="#0b1526" stroke="#3b4f70" stroke-width="3"/>
+    <text x="120" y="74" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#22d3ee">ACTIVE</text>
+    <text x="410" y="74" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#5b708c">WAITING</text>
+    <text x="630" y="74" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#5b708c">WAITING</text>
+  </g>
+
+  <!-- Left caption -->
+  <rect x="78" y="748" width="664" height="62" rx="31" fill="#0a1424" stroke="#1b2c46" stroke-width="1.5"/>
+  <circle cx="110" cy="779" r="6" fill="#22d3ee"/>
+  <text x="128" y="785" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#a9bbd3">Next agent starts only after the previous one finishes</text>
+
+  <!-- ================= RIGHT: BLACKBOARD RUN ================= -->
+
+  <!-- Header pill -->
+  <rect x="860" y="74" width="254" height="46" rx="23" fill="rgba(251,191,36,0.10)" stroke="rgba(251,191,36,0.5)" stroke-width="1.5"/>
+  <circle cx="886" cy="97" r="7" fill="#fbbf24"/>
+  <text x="904" y="104" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#fff4dc">Blackboard Run</text>
+  <text x="860" y="148" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#7f93ae">all in parallel &#183; shared state</text>
+
+  <!-- Legend -->
+  <g transform="translate(1296 140)">
+    <line x1="0" y1="0" x2="34" y2="0" stroke="#22d3ee" stroke-width="3" marker-end="url(#arrowC)"/>
+    <text x="44" y="5" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#8ba0bb">write</text>
+    <line x1="104" y1="0" x2="138" y2="0" stroke="#fbbf24" stroke-width="3" stroke-dasharray="5 5" marker-end="url(#arrowA)"/>
+    <text x="148" y="5" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#8ba0bb">read</text>
+  </g>
+
+  <!-- Central shared board -->
+  <g filter="url(#softShadow)">
+    <rect x="1030" y="312" width="320" height="216" rx="18" fill="#121d30" stroke="rgba(251,191,36,0.65)" stroke-width="2.5"/>
+    <rect x="1044" y="330" width="292" height="182" rx="10" fill="#091424" stroke="#1d3557" stroke-width="1.5"/>
+    <rect x="1044" y="330" width="292" height="182" rx="10" fill="url(#grid)" opacity="0.55"/>
+    <!-- window dots -->
+    <circle cx="1062" cy="322" r="3.5" fill="#f87171"/>
+    <circle cx="1075" cy="322" r="3.5" fill="#fbbf24"/>
+    <circle cx="1088" cy="322" r="3.5" fill="#34d399"/>
+    <!-- sticky notes / shared artifacts -->
+    <g transform="translate(1092 388) rotate(-6)">
+      <rect x="-27" y="-22" width="54" height="44" rx="4" fill="#fbbf24" opacity="0.95"/>
+      <line x1="-17" y1="-8" x2="17" y2="-8" stroke="#3b2c08" stroke-width="2.4" stroke-linecap="round" opacity="0.65"/>
+      <line x1="-17" y1="1" x2="17" y2="1" stroke="#3b2c08" stroke-width="2.4" stroke-linecap="round" opacity="0.5"/>
+      <line x1="-17" y1="10" x2="6" y2="10" stroke="#3b2c08" stroke-width="2.4" stroke-linecap="round" opacity="0.5"/>
+    </g>
+    <g transform="translate(1204 380) rotate(4)">
+      <rect x="-28" y="-23" width="56" height="46" rx="4" fill="#38bdf8" opacity="0.95"/>
+      <line x1="-18" y1="-9" x2="18" y2="-9" stroke="#082a3d" stroke-width="2.4" stroke-linecap="round" opacity="0.65"/>
+      <line x1="-18" y1="0" x2="18" y2="0" stroke="#082a3d" stroke-width="2.4" stroke-linecap="round" opacity="0.5"/>
+      <line x1="-18" y1="9" x2="7" y2="9" stroke="#082a3d" stroke-width="2.4" stroke-linecap="round" opacity="0.5"/>
+    </g>
+    <g transform="translate(1294 456) rotate(5)">
+      <rect x="-25" y="-21" width="50" height="42" rx="4" fill="#f472b6" opacity="0.95"/>
+      <line x1="-16" y1="-8" x2="16" y2="-8" stroke="#3b0a22" stroke-width="2.3" stroke-linecap="round" opacity="0.6"/>
+      <line x1="-16" y1="1" x2="16" y2="1" stroke="#3b0a22" stroke-width="2.3" stroke-linecap="round" opacity="0.45"/>
+      <line x1="-16" y1="10" x2="5" y2="10" stroke="#3b0a22" stroke-width="2.3" stroke-linecap="round" opacity="0.45"/>
+    </g>
+    <g transform="translate(1124 462) rotate(-3)">
+      <rect x="-22" y="-18" width="44" height="36" rx="4" fill="#34d399" opacity="0.92"/>
+      <line x1="-13" y1="-6" x2="13" y2="-6" stroke="#053b2c" stroke-width="2.1" stroke-linecap="round" opacity="0.6"/>
+      <line x1="-13" y1="4" x2="8" y2="4" stroke="#053b2c" stroke-width="2.1" stroke-linecap="round" opacity="0.45"/>
+    </g>
+    <!-- shared board label -->
+    <rect x="1154" y="492" width="88" height="12" rx="6" fill="#0b1628" stroke="#1d3557" stroke-width="1"/>
+  </g>
+  <text x="1190" y="556" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#c9a96b" letter-spacing="1.5">SHARED BOARD</text>
+
+  <!-- Connections: top agent (Researcher) -->
+  <line x1="1178" y1="278" x2="1178" y2="308" stroke="#22d3ee" stroke-width="3.5" stroke-linecap="round" marker-end="url(#arrowC)"/>
+  <line x1="1202" y1="308" x2="1202" y2="278" stroke="#fbbf24" stroke-width="3" stroke-linecap="round" stroke-dasharray="5 5" marker-end="url(#arrowA)"/>
+
+  <!-- Connections: bottom-left agent (Analyst) -->
+  <line x1="999" y1="601" x2="1065" y2="521" stroke="#22d3ee" stroke-width="3.5" stroke-linecap="round" marker-end="url(#arrowC)"/>
+  <line x1="1058" y1="512" x2="990" y2="591" stroke="#fbbf24" stroke-width="3" stroke-linecap="round" stroke-dasharray="5 5" marker-end="url(#arrowA)"/>
+
+  <!-- Connections: bottom-right agent (Summarizer) -->
+  <line x1="1392" y1="592" x2="1326" y2="512" stroke="#22d3ee" stroke-width="3.5" stroke-linecap="round" marker-end="url(#arrowC)"/>
+  <line x1="1314" y1="521" x2="1381" y2="601" stroke="#fbbf24" stroke-width="3" stroke-linecap="round" stroke-dasharray="5 5" marker-end="url(#arrowA)"/>
+
+  <!-- Top agent (active) -->
+  <g transform="translate(1190 220)">
+    <circle r="74" fill="none" stroke="rgba(34,211,238,0.12)" stroke-width="2"/>
+    <circle r="64" fill="none" stroke="rgba(34,211,238,0.26)" stroke-width="2"/>
+    <circle r="52" fill="url(#indigoGrad)" stroke="#bae6fd" stroke-width="2" filter="url(#glowCyan)"/>
+    <use href="#bot" x="-36" y="-36" width="72" height="72"/>
+  </g>
+  <text x="1262" y="226" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#e2ecf8">Researcher</text>
+  <circle cx="1224" cy="176" r="7" fill="#34d399" stroke="#08111f" stroke-width="2"/>
+
+  <!-- Bottom-left agent (active) -->
+  <g transform="translate(960 636)">
+    <circle r="74" fill="none" stroke="rgba(34,211,238,0.12)" stroke-width="2"/>
+    <circle r="64" fill="none" stroke="rgba(34,211,238,0.26)" stroke-width="2"/>
+    <circle r="52" fill="url(#indigoGrad)" stroke="#bae6fd" stroke-width="2" filter="url(#glowCyan)"/>
+    <use href="#bot" x="-36" y="-36" width="72" height="72"/>
+    <circle cx="34" cy="-34" r="7" fill="#34d399" stroke="#08111f" stroke-width="2"/>
+  </g>
+  <text x="960" y="722" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#e2ecf8">Analyst</text>
+
+  <!-- Bottom-right agent (active) -->
+  <g transform="translate(1420 636)">
+    <circle r="74" fill="none" stroke="rgba(34,211,238,0.12)" stroke-width="2"/>
+    <circle r="64" fill="none" stroke="rgba(34,211,238,0.26)" stroke-width="2"/>
+    <circle r="52" fill="url(#indigoGrad)" stroke="#bae6fd" stroke-width="2" filter="url(#glowCyan)"/>
+    <use href="#bot" x="-36" y="-36" width="72" height="72"/>
+    <circle cx="34" cy="-34" r="7" fill="#34d399" stroke="#08111f" stroke-width="2"/>
+  </g>
+  <text x="1420" y="722" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#e2ecf8">Summarizer</text>
+
+  <!-- Floating notes along connections -->
+  <g transform="translate(978 470) rotate(-10)">
+    <use href="#note" x="-18" y="-16.5" width="36" height="33" color="#fbbf24"/>
+  </g>
+  <g transform="translate(1402 470) rotate(9)">
+    <use href="#note" x="-18" y="-16.5" width="36" height="33" color="#38bdf8"/>
+  </g>
+  <g transform="translate(1150 286) rotate(-4)">
+    <use href="#note" x="-16" y="-14.7" width="32" height="29.4" color="#f472b6"/>
+  </g>
+
+  <!-- Right caption -->
+  <rect x="858" y="748" width="664" height="62" rx="31" fill="#0a1424" stroke="#2b2a1e" stroke-width="1.5"/>
+  <circle cx="890" cy="779" r="6" fill="#fbbf24"/>
+  <text x="908" y="785" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#a9bbd3">All agents run together and read / write one shared board</text>
+
+</svg>
